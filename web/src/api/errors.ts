@@ -21,7 +21,14 @@ export function errorMessage(e: ApiError, t: Translate, te: HasKey): string {
     }
     case 'bad_request':
       if (details.field === 'instanceName') return t('errors.instance_name')
+      // 带字段名的校验错误：说明是哪一项，原因用服务端的说明（存储、仓库的表单字段多，逐个翻译不划算）
+      if (typeof details.field === 'string')
+        return t('errors.field', { field: details.field, message: e.message })
       return t('errors.bad_request')
+    case 'storage_in_use':
+      return t('errors.storage_in_use', { repositories: Number(details.repositories) || 0 })
+    case 'repository_unreachable':
+      return t('errors.repository_unreachable', { message: String(details.message ?? '') })
   }
   const key = `errors.${e.code}`
   return te(key) ? t(key) : t('errors.unknown')

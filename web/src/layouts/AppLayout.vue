@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import InstancePill from '@/components/InstancePill.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import type { IconName } from '@/icons/material'
+import { useLiveStore } from '@/stores/live'
 import { useSessionStore } from '@/stores/session'
 import { THEME_MODES, useTheme } from '@/theme/mode'
 import { LOGO_URL } from '@/utils/assets'
@@ -66,6 +67,11 @@ function cycleTheme() {
   const idx = THEME_MODES.indexOf(mode.value)
   setMode(THEME_MODES[(idx + 1) % THEME_MODES.length]!)
 }
+
+// 实时推送：运行状态、进度、仓库统计
+const live = useLiveStore()
+onMounted(() => live.connect())
+onBeforeUnmount(() => live.disconnect())
 </script>
 
 <template>
