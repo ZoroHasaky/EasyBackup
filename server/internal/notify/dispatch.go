@@ -47,8 +47,11 @@ func ParseRule(raw string) Rule {
 	return r
 }
 
-// ValidateRule 检查事件的取值和渠道是否存在，去掉重复。
+// ValidateRule 检查事件的取值和渠道是否存在，去掉重复。没有给事件（nil）时用默认值。
 func (s *Service) ValidateRule(ctx context.Context, r *Rule) error {
+	if r.Events == nil {
+		r.Events = slices.Clone(DefaultEvents)
+	}
 	events := []string{}
 	for _, e := range r.Events {
 		if e != RuleSuccess && e != RuleWarning && e != RuleFailed {

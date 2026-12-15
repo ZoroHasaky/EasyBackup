@@ -651,13 +651,13 @@ type NotifyConfig struct {
 // NotifyConfigSecurity defines model for NotifyConfig.Security.
 type NotifyConfigSecurity string
 
-// NotifyRule 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果
+// NotifyRule 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果。响应里两个字段都有
 type NotifyRule struct {
 	// Channels 通知哪些渠道。删除渠道后它的 ID 留在这里，发送时跳过
 	Channels []openapi_types.UUID `json:"channels"`
 
-	// Events 通知哪些结果。warning 包含部分成功。新建任务时默认 [warning, failed]
-	Events []NotifyRuleEvents `json:"events"`
+	// Events 通知哪些结果。warning 包含部分成功。请求里不传时是默认值 [warning, failed]，传空数组表示不通知
+	Events *[]NotifyRuleEvents `json:"events,omitempty"`
 }
 
 // NotifyRuleEvents defines model for NotifyRule.Events.
@@ -734,7 +734,7 @@ type Plan struct {
 	// NextRunAt 下一次按计划运行的时刻；停用或没有计划时没有
 	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
 
-	// Notify 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果
+	// Notify 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果。响应里两个字段都有
 	Notify NotifyRule `json:"notify"`
 
 	// Options 备份选项（docs/03 §4.1）
@@ -758,7 +758,7 @@ type PlanInput struct {
 	Excludes *[]string `json:"excludes,omitempty"`
 	Name     string    `json:"name"`
 
-	// Notify 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果
+	// Notify 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果。响应里两个字段都有
 	Notify *NotifyRule `json:"notify,omitempty"`
 
 	// Options 备份选项（docs/03 §4.1）

@@ -19,9 +19,11 @@ import (
 
 	"easybackup/internal/apierr"
 	"easybackup/internal/db"
+	"easybackup/internal/db/store"
 	"easybackup/internal/engine"
 	"easybackup/internal/events"
 	"easybackup/internal/logging"
+	"easybackup/internal/notify"
 	"easybackup/internal/repository"
 	"easybackup/internal/restic"
 	"easybackup/internal/scheduler"
@@ -113,6 +115,33 @@ func TestValidate(t *testing.T) {
 	}
 	if in.Name != "a" || strings.Join(in.Sources, ",") != "photos,docs" || strings.Join(in.Excludes, ",") != "*.tmp" {
 		t.Fatalf("%+v", in)
+	}
+}
+
+// TestNotifyRule：请求里没有给通知的事件时用默认值（警告和失败）；修改时不传通知设置保持原值。
+func TestNotifyRule(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	q := f.svc.db.Queries()
+	if err := q.CreateStorage(ctx, store.CreateStorageParams{ID: "s1", Name: "s", Type: "s3", ConfigJson: "{}", SecretEnc: []byte{}, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.CreateRepository(ctx, store.CreateRepositoryParams{ID: "r1", Name: "r", StorageID: "s1", Path: "p", PasswordEnc: []byte{}, OptionsJson: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	in := Input{Name: "a", Sources: []string{"docs"}, Targets: []string{"r1"}, Notify: &notify.Rule{}}
+	p, err := f.svc.Create(ctx, in)
+	if err != nil || strings.Join(p.Notify.Events, ",") != "warning,failed" || p.Notify.Channels == nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	in.Notify = &notify.Rule{Channels: []string{}, Events: []string{}}
+	if p, err = f.svc.Update(ctx, p.ID, in); err != nil || len(p.Notify.Events) != 0 {
+		t.Fatalf("explicit empty events: %+v %v", p.Notify, err)
+	}
+	in.Notify = nil
+	if p, err = f.svc.Update(ctx, p.ID, in); err != nil || len(p.Notify.Events) != 0 {
+		t.Fatalf("kept: %+v %v", p.Notify, err)
 	}
 }
 

@@ -122,6 +122,9 @@ set_body=$(call GET /settings | python3 -c "
 import sys,json; s=json.load(sys.stdin); s['maintenanceChannels']=['$HCH']; print(json.dumps(s))")
 call PUT /settings "$set_body" > /dev/null
 d "exec ${NAME}-eb-s3-1 sh -c 'f=\$(find /srv/s3/eb-test/m4/$U/oss/data -type f | head -1); rm -f \"\$f\"'"
+# rclone serve s3 的 VFS 缓存还记得删掉的文件，读它时返回 unexpected EOF 而不是“不存在”，restic 会一直重试。重启端点让缓存失效
+d "restart ${NAME}-eb-s3-1" > /dev/null
+for _ in $(seq 1 30); do [ "$(d "inspect -f '{{.State.Health.Status}}' ${NAME}-eb-s3-1")" = healthy ] && break; sleep 1; done
 h0=$(hooks)
 R=$(call POST "/repositories/$R1/check" | jq_ 'd["id"]'); st=$(wait_run "$R"); settle
 htext=$(hook_last)

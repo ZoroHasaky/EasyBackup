@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -324,6 +325,12 @@ func (s *Service) Create(ctx context.Context, in Input) (*Plan, error) {
 	rule := notify.ParseRule("{}")
 	if in.Notify != nil {
 		rule = *in.Notify
+		if rule.Events == nil {
+			rule.Events = slices.Clone(notify.DefaultEvents)
+		}
+		if rule.Channels == nil {
+			rule.Channels = []string{}
+		}
 	}
 	id := uuid.NewString()
 	now := s.now().UnixMilli()
@@ -361,6 +368,12 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (*Plan, error
 	rule := cur.Notify
 	if in.Notify != nil {
 		rule = *in.Notify
+		if rule.Events == nil {
+			rule.Events = slices.Clone(notify.DefaultEvents)
+		}
+		if rule.Channels == nil {
+			rule.Channels = []string{}
+		}
 	}
 	err = s.db.Tx(ctx, func(q *store.Queries) error {
 		if err := q.UpdatePlan(ctx, store.UpdatePlanParams{
