@@ -1,0 +1,2 @@
+{"message_type":"status","seconds_elapsed":1,"percent_done":0.5899601384517937,"total_files":8,"files_restored":1,"total_bytes":600000027,"bytes_restored":353976099}
+{"message_type":"summary","seconds_elapsed":1,"total_files":8,"files_restored":8,"total_bytes":600000027,"bytes_restored":600000027}

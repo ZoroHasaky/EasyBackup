@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -23,7 +24,9 @@ import (
 	"easybackup/internal/db"
 	"easybackup/internal/httpapi"
 	"easybackup/internal/logging"
+	"easybackup/internal/restic"
 	"easybackup/internal/secrets"
+	"easybackup/internal/storage"
 	"easybackup/internal/version"
 )
 
@@ -98,7 +101,10 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("master key: %w", err)
 	}
-	_ = masterKey // M1-1 的凭据加密层使用
+	box, err := secrets.NewBox(masterKey)
+	if err != nil {
+		return err
+	}
 	log.Info("master key loaded", "source", keySource)
 	if keySource == secrets.SourceGenerated {
 		log.Warn("a new master key was generated; back up the data directory together with each repository's recovery kit",
@@ -116,8 +122,12 @@ func serve() error {
 	}
 	go authSvc.RunCleanup(ctx)
 
+	engines := storage.Engines{Restic: cfg.Restic, Rclone: cfg.Rclone, RunDir: runDir(cfg.RunDir, log), CacheDir: cfg.CacheDir}
+	runner := &restic.Runner{Path: cfg.Restic}
+	storages := storage.NewService(database, box, sec, engines, runner, log)
+
 	server := httpapi.NewServer(httpapi.Deps{
-		DB: database, Auth: authSvc, Log: log,
+		DB: database, Auth: authSvc, Storages: storages, Log: log,
 		SourceRoot: cfg.SourceRoot, RestoreRoot: cfg.RestoreRoot, Timezone: os.Getenv("TZ"),
 	})
 	srv := &http.Server{
@@ -149,6 +159,17 @@ func serve() error {
 		return err
 	}
 	return nil
+}
+
+// runDir 返回存放临时 rclone 配置的目录。compose 里 /run/easybackup 是 tmpfs；直接 docker run 没有挂载时，
+// 改用 /tmp 下的目录（docs/02 §6）。
+func runDir(dir string, log *slog.Logger) string {
+	if err := checkWritable(dir); err == nil {
+		return dir
+	}
+	fallback := filepath.Join(os.TempDir(), "easybackup-run")
+	log.Warn("run dir is not writable, using fallback", "dir", dir, "fallback", fallback)
+	return fallback
 }
 
 // checkWritable 在目录中创建再删除一个临时文件。目录不存在时创建它。

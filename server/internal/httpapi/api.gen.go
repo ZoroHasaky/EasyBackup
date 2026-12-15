@@ -8,11 +8,126 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
+
+// Defines values for S3ConfigBucketLookup.
+const (
+	Auto S3ConfigBucketLookup = "auto"
+	Dns  S3ConfigBucketLookup = "dns"
+	Path S3ConfigBucketLookup = "path"
+)
+
+// Valid indicates whether the value is a known member of the S3ConfigBucketLookup enum.
+func (e S3ConfigBucketLookup) Valid() bool {
+	switch e {
+	case Auto:
+		return true
+	case Dns:
+		return true
+	case Path:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for S3ConfigPreset.
+const (
+	Aliyun  S3ConfigPreset = "aliyun"
+	Aws     S3ConfigPreset = "aws"
+	B2      S3ConfigPreset = "b2"
+	Custom  S3ConfigPreset = "custom"
+	Minio   S3ConfigPreset = "minio"
+	R2      S3ConfigPreset = "r2"
+	Tencent S3ConfigPreset = "tencent"
+)
+
+// Valid indicates whether the value is a known member of the S3ConfigPreset enum.
+func (e S3ConfigPreset) Valid() bool {
+	switch e {
+	case Aliyun:
+		return true
+	case Aws:
+		return true
+	case B2:
+		return true
+	case Custom:
+		return true
+	case Minio:
+		return true
+	case R2:
+		return true
+	case Tencent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StorageType.
+const (
+	StorageTypeOpenlist StorageType = "openlist"
+	StorageTypeRclone   StorageType = "rclone"
+	StorageTypeS3       StorageType = "s3"
+	StorageTypeWebdav   StorageType = "webdav"
+)
+
+// Valid indicates whether the value is a known member of the StorageType enum.
+func (e StorageType) Valid() bool {
+	switch e {
+	case StorageTypeOpenlist:
+		return true
+	case StorageTypeRclone:
+		return true
+	case StorageTypeS3:
+		return true
+	case StorageTypeWebdav:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WebdavConfigVendor.
+const (
+	WebdavConfigVendorFastmail       WebdavConfigVendor = "fastmail"
+	WebdavConfigVendorInfinitescale  WebdavConfigVendor = "infinitescale"
+	WebdavConfigVendorNextcloud      WebdavConfigVendor = "nextcloud"
+	WebdavConfigVendorOther          WebdavConfigVendor = "other"
+	WebdavConfigVendorOwncloud       WebdavConfigVendor = "owncloud"
+	WebdavConfigVendorRclone         WebdavConfigVendor = "rclone"
+	WebdavConfigVendorSharepoint     WebdavConfigVendor = "sharepoint"
+	WebdavConfigVendorSharepointNtlm WebdavConfigVendor = "sharepoint-ntlm"
+)
+
+// Valid indicates whether the value is a known member of the WebdavConfigVendor enum.
+func (e WebdavConfigVendor) Valid() bool {
+	switch e {
+	case WebdavConfigVendorFastmail:
+		return true
+	case WebdavConfigVendorInfinitescale:
+		return true
+	case WebdavConfigVendorNextcloud:
+		return true
+	case WebdavConfigVendorOther:
+		return true
+	case WebdavConfigVendorOwncloud:
+		return true
+	case WebdavConfigVendorRclone:
+		return true
+	case WebdavConfigVendorSharepoint:
+		return true
+	case WebdavConfigVendorSharepointNtlm:
+		return true
+	default:
+		return false
+	}
+}
 
 // ChangePasswordInput defines model for ChangePasswordInput.
 type ChangePasswordInput struct {
@@ -61,6 +176,32 @@ type MountedDir struct {
 	ReadOnly bool `json:"readOnly"`
 }
 
+// S3Config defines model for S3Config.
+type S3Config struct {
+	AccessKey *string `json:"accessKey,omitempty"`
+	Bucket    *string `json:"bucket,omitempty"`
+
+	// BucketLookup 不填时按预设
+	BucketLookup *S3ConfigBucketLookup `json:"bucketLookup,omitempty"`
+
+	// Endpoint 主机名，可以带 http:// 或 https://，不带路径。不带协议时按 https
+	//
+	// Examples: oss-cn-hangzhou.aliyuncs.com
+	Endpoint *string `json:"endpoint,omitempty"`
+
+	// Preset 服务商预设，决定默认的寻址方式
+	Preset *S3ConfigPreset `json:"preset,omitempty"`
+
+	// Region Examples: oss-cn-hangzhou
+	Region *string `json:"region,omitempty"`
+}
+
+// S3ConfigBucketLookup 不填时按预设
+type S3ConfigBucketLookup string
+
+// S3ConfigPreset 服务商预设，决定默认的寻址方式
+type S3ConfigPreset string
+
 // SetupCodeInput defines model for SetupCodeInput.
 type SetupCodeInput struct {
 	// SetupCode 8 位初始化码，不区分大小写，可以带分隔符
@@ -106,6 +247,89 @@ type SetupStatus struct {
 	Timezone *string `json:"timezone,omitempty"`
 }
 
+// Storage defines model for Storage.
+type Storage struct {
+	// BasePath 桶里的前缀或网盘里的目录，仓库路径接在它后面
+	BasePath  string             `json:"basePath"`
+	CreatedAt time.Time          `json:"createdAt"`
+	Id        openapi_types.UUID `json:"id"`
+	Name      string             `json:"name"`
+
+	// Proxy HTTP 代理地址，空串表示沿用容器的设置
+	Proxy string `json:"proxy"`
+
+	// RcloneType rclone 类型的存储：粘贴的配置段里的后端类型，例如 onedrive。配置内容不回显
+	RcloneType *string `json:"rcloneType,omitempty"`
+
+	// Repositories 使用这个存储的仓库数
+	Repositories int       `json:"repositories"`
+	S3           *S3Config `json:"s3,omitempty"`
+
+	// SecretSet 密钥、密码或 rclone 配置已保存。敏感字段只写不读（docs/03 §12）
+	SecretSet bool `json:"secretSet"`
+
+	// Summary 列表里显示的概要：Endpoint 和 Bucket，或地址，或 rclone 的类型
+	Summary string `json:"summary"`
+
+	// TpsLimit rclone 类存储的请求速率上限（每秒请求数），0 表示不限
+	TpsLimit float32 `json:"tpsLimit"`
+
+	// Type s3 走 restic 原生的 S3 后端；其余走 rclone 后端（docs/03 §2.1）
+	Type      StorageType   `json:"type"`
+	UpdatedAt time.Time     `json:"updatedAt"`
+	Webdav    *WebdavConfig `json:"webdav,omitempty"`
+}
+
+// StorageInput defines model for StorageInput.
+type StorageInput struct {
+	BasePath *string `json:"basePath,omitempty"`
+	Name     string  `json:"name"`
+
+	// Password webdav、openlist 的密码
+	Password *string `json:"password,omitempty"`
+	Proxy    *string `json:"proxy,omitempty"`
+
+	// RcloneConfig rclone 类型：rclone config show <名称> 的输出，只接受一段，不接受 crypt 等包装类型
+	RcloneConfig *string   `json:"rcloneConfig,omitempty"`
+	S3           *S3Config `json:"s3,omitempty"`
+
+	// SecretKey s3 的 Secret Key
+	SecretKey *string  `json:"secretKey,omitempty"`
+	TpsLimit  *float32 `json:"tpsLimit,omitempty"`
+
+	// Type s3 走 restic 原生的 S3 后端；其余走 rclone 后端（docs/03 §2.1）
+	Type   StorageType   `json:"type"`
+	Webdav *WebdavConfig `json:"webdav,omitempty"`
+}
+
+// StorageTestInput defines model for StorageTestInput.
+type StorageTestInput struct {
+	BasePath *string `json:"basePath,omitempty"`
+	Name     string  `json:"name"`
+
+	// Password webdav、openlist 的密码
+	Password *string `json:"password,omitempty"`
+	Proxy    *string `json:"proxy,omitempty"`
+
+	// RcloneConfig rclone 类型：rclone config show <名称> 的输出，只接受一段，不接受 crypt 等包装类型
+	RcloneConfig *string   `json:"rcloneConfig,omitempty"`
+	S3           *S3Config `json:"s3,omitempty"`
+
+	// SecretKey s3 的 Secret Key
+	SecretKey *string `json:"secretKey,omitempty"`
+
+	// StorageId 修改已有存储时传，没有填的敏感字段用原值补上
+	StorageId *openapi_types.UUID `json:"storageId,omitempty"`
+	TpsLimit  *float32            `json:"tpsLimit,omitempty"`
+
+	// Type s3 走 restic 原生的 S3 后端；其余走 rclone 后端（docs/03 §2.1）
+	Type   StorageType   `json:"type"`
+	Webdav *WebdavConfig `json:"webdav,omitempty"`
+}
+
+// StorageType s3 走 restic 原生的 S3 后端；其余走 rclone 后端（docs/03 §2.1）
+type StorageType string
+
 // SystemInfo defines model for SystemInfo.
 type SystemInfo struct {
 	// ApiVersion API 大版本号，对应路径前缀 /api/v{apiVersion}
@@ -127,6 +351,15 @@ type SystemInfo struct {
 	Version string `json:"version"`
 }
 
+// TestResult defines model for TestResult.
+type TestResult struct {
+	DurationMs int64 `json:"durationMs"`
+
+	// Message 失败时 restic 和 rclone 的报错，原样显示，不改写
+	Message string `json:"message"`
+	Ok      bool   `json:"ok"`
+}
+
 // User defines model for User.
 type User struct {
 	Id openapi_types.UUID `json:"id"`
@@ -134,6 +367,24 @@ type User struct {
 	// Username Examples: admin
 	Username string `json:"username"`
 }
+
+// WebdavConfig defines model for WebdavConfig.
+type WebdavConfig struct {
+	// Url WebDAV 地址。openlist 类型不填时是 http://openlist:5244/dav
+	//
+	// Examples: https://dav.jianguoyun.com/dav
+	Url  *string `json:"url,omitempty"`
+	User *string `json:"user,omitempty"`
+
+	// Vendor rclone 的 webdav 厂商类型。openlist 固定为 other
+	Vendor *WebdavConfigVendor `json:"vendor,omitempty"`
+}
+
+// WebdavConfigVendor rclone 的 webdav 厂商类型。openlist 固定为 other
+type WebdavConfigVendor string
+
+// Id defines model for Id.
+type Id = openapi_types.UUID
 
 // Error defines model for Error.
 type Error = ErrorResponse
@@ -149,6 +400,15 @@ type SetupJSONRequestBody = SetupInput
 
 // VerifySetupCodeJSONRequestBody defines body for VerifySetupCode for application/json ContentType.
 type VerifySetupCodeJSONRequestBody = SetupCodeInput
+
+// CreateStorageJSONRequestBody defines body for CreateStorage for application/json ContentType.
+type CreateStorageJSONRequestBody = StorageInput
+
+// TestStorageInputJSONRequestBody defines body for TestStorageInput for application/json ContentType.
+type TestStorageInputJSONRequestBody = StorageTestInput
+
+// UpdateStorageJSONRequestBody defines body for UpdateStorage for application/json ContentType.
+type UpdateStorageJSONRequestBody = StorageInput
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -173,6 +433,27 @@ type ServerInterface interface {
 	// VerifySetupCode 校验初始化码
 	// (POST /setup/verify-code)
 	VerifySetupCode(w http.ResponseWriter, r *http.Request)
+	// ListStorages 存储列表
+	// (GET /storages)
+	ListStorages(w http.ResponseWriter, r *http.Request)
+	// CreateStorage 新建存储
+	// (POST /storages)
+	CreateStorage(w http.ResponseWriter, r *http.Request)
+	// TestStorageInput 用表单内容测试连接，不保存
+	// (POST /storages/test)
+	TestStorageInput(w http.ResponseWriter, r *http.Request)
+	// DeleteStorage 删除存储
+	// (DELETE /storages/{id})
+	DeleteStorage(w http.ResponseWriter, r *http.Request, id Id)
+	// GetStorage 存储详情
+	// (GET /storages/{id})
+	GetStorage(w http.ResponseWriter, r *http.Request, id Id)
+	// UpdateStorage 修改存储
+	// (PUT /storages/{id})
+	UpdateStorage(w http.ResponseWriter, r *http.Request, id Id)
+	// TestStorage 测试已保存的存储
+	// (POST /storages/{id}/test)
+	TestStorage(w http.ResponseWriter, r *http.Request, id Id)
 	// GetSystemInfo 服务器基本信息
 	// (GET /system/info)
 	GetSystemInfo(w http.ResponseWriter, r *http.Request)
@@ -220,6 +501,48 @@ func (_ Unimplemented) GetSetupStatus(w http.ResponseWriter, r *http.Request) {
 // VerifySetupCode 校验初始化码
 // (POST /setup/verify-code)
 func (_ Unimplemented) VerifySetupCode(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListStorages 存储列表
+// (GET /storages)
+func (_ Unimplemented) ListStorages(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateStorage 新建存储
+// (POST /storages)
+func (_ Unimplemented) CreateStorage(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TestStorageInput 用表单内容测试连接，不保存
+// (POST /storages/test)
+func (_ Unimplemented) TestStorageInput(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteStorage 删除存储
+// (DELETE /storages/{id})
+func (_ Unimplemented) DeleteStorage(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetStorage 存储详情
+// (GET /storages/{id})
+func (_ Unimplemented) GetStorage(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateStorage 修改存储
+// (PUT /storages/{id})
+func (_ Unimplemented) UpdateStorage(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TestStorage 测试已保存的存储
+// (POST /storages/{id}/test)
+func (_ Unimplemented) TestStorage(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -327,6 +650,152 @@ func (siw *ServerInterfaceWrapper) VerifySetupCode(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.VerifySetupCode(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListStorages operation middleware
+func (siw *ServerInterfaceWrapper) ListStorages(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListStorages(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateStorage operation middleware
+func (siw *ServerInterfaceWrapper) CreateStorage(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateStorage(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestStorageInput operation middleware
+func (siw *ServerInterfaceWrapper) TestStorageInput(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestStorageInput(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteStorage operation middleware
+func (siw *ServerInterfaceWrapper) DeleteStorage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteStorage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetStorage operation middleware
+func (siw *ServerInterfaceWrapper) GetStorage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetStorage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateStorage operation middleware
+func (siw *ServerInterfaceWrapper) UpdateStorage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateStorage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestStorage operation middleware
+func (siw *ServerInterfaceWrapper) TestStorage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestStorage(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -487,6 +956,27 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/me/password", wrapper.ChangePassword)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/storages", wrapper.ListStorages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/storages", wrapper.CreateStorage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/storages/test", wrapper.TestStorageInput)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/storages/{id}", wrapper.DeleteStorage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/storages/{id}", wrapper.GetStorage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/storages/{id}", wrapper.UpdateStorage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/storages/{id}/test", wrapper.TestStorage)
 	})
 
 	return r
@@ -746,6 +1236,273 @@ func (response VerifySetupCodedefaultJSONResponse) VisitVerifySetupCodeResponse(
 	return err
 }
 
+type ListStoragesRequestObject struct {
+}
+
+type ListStoragesResponseObject interface {
+	VisitListStoragesResponse(w http.ResponseWriter) error
+}
+
+type ListStorages200JSONResponse []Storage
+
+func (response ListStorages200JSONResponse) VisitListStoragesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListStoragesdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListStoragesdefaultJSONResponse) VisitListStoragesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateStorageRequestObject struct {
+	Body *CreateStorageJSONRequestBody
+}
+
+type CreateStorageResponseObject interface {
+	VisitCreateStorageResponse(w http.ResponseWriter) error
+}
+
+type CreateStorage201JSONResponse Storage
+
+func (response CreateStorage201JSONResponse) VisitCreateStorageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateStoragedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CreateStoragedefaultJSONResponse) VisitCreateStorageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestStorageInputRequestObject struct {
+	Body *TestStorageInputJSONRequestBody
+}
+
+type TestStorageInputResponseObject interface {
+	VisitTestStorageInputResponse(w http.ResponseWriter) error
+}
+
+type TestStorageInput200JSONResponse TestResult
+
+func (response TestStorageInput200JSONResponse) VisitTestStorageInputResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestStorageInputdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response TestStorageInputdefaultJSONResponse) VisitTestStorageInputResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteStorageRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeleteStorageResponseObject interface {
+	VisitDeleteStorageResponse(w http.ResponseWriter) error
+}
+
+type DeleteStorage204Response struct {
+}
+
+func (response DeleteStorage204Response) VisitDeleteStorageResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteStoragedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DeleteStoragedefaultJSONResponse) VisitDeleteStorageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetStorageRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetStorageResponseObject interface {
+	VisitGetStorageResponse(w http.ResponseWriter) error
+}
+
+type GetStorage200JSONResponse Storage
+
+func (response GetStorage200JSONResponse) VisitGetStorageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetStoragedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetStoragedefaultJSONResponse) VisitGetStorageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateStorageRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdateStorageJSONRequestBody
+}
+
+type UpdateStorageResponseObject interface {
+	VisitUpdateStorageResponse(w http.ResponseWriter) error
+}
+
+type UpdateStorage200JSONResponse Storage
+
+func (response UpdateStorage200JSONResponse) VisitUpdateStorageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateStoragedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response UpdateStoragedefaultJSONResponse) VisitUpdateStorageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestStorageRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type TestStorageResponseObject interface {
+	VisitTestStorageResponse(w http.ResponseWriter) error
+}
+
+type TestStorage200JSONResponse TestResult
+
+func (response TestStorage200JSONResponse) VisitTestStorageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestStoragedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response TestStoragedefaultJSONResponse) VisitTestStorageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetSystemInfoRequestObject struct {
 }
 
@@ -807,6 +1564,27 @@ type StrictServerInterface interface {
 	// VerifySetupCode 校验初始化码
 	// (POST /setup/verify-code)
 	VerifySetupCode(ctx context.Context, request VerifySetupCodeRequestObject) (VerifySetupCodeResponseObject, error)
+	// ListStorages 存储列表
+	// (GET /storages)
+	ListStorages(ctx context.Context, request ListStoragesRequestObject) (ListStoragesResponseObject, error)
+	// CreateStorage 新建存储
+	// (POST /storages)
+	CreateStorage(ctx context.Context, request CreateStorageRequestObject) (CreateStorageResponseObject, error)
+	// TestStorageInput 用表单内容测试连接，不保存
+	// (POST /storages/test)
+	TestStorageInput(ctx context.Context, request TestStorageInputRequestObject) (TestStorageInputResponseObject, error)
+	// DeleteStorage 删除存储
+	// (DELETE /storages/{id})
+	DeleteStorage(ctx context.Context, request DeleteStorageRequestObject) (DeleteStorageResponseObject, error)
+	// GetStorage 存储详情
+	// (GET /storages/{id})
+	GetStorage(ctx context.Context, request GetStorageRequestObject) (GetStorageResponseObject, error)
+	// UpdateStorage 修改存储
+	// (PUT /storages/{id})
+	UpdateStorage(ctx context.Context, request UpdateStorageRequestObject) (UpdateStorageResponseObject, error)
+	// TestStorage 测试已保存的存储
+	// (POST /storages/{id}/test)
+	TestStorage(ctx context.Context, request TestStorageRequestObject) (TestStorageResponseObject, error)
 	// GetSystemInfo 服务器基本信息
 	// (GET /system/info)
 	GetSystemInfo(ctx context.Context, request GetSystemInfoRequestObject) (GetSystemInfoResponseObject, error)
@@ -1043,6 +1821,203 @@ func (sh *strictHandler) VerifySetupCode(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(VerifySetupCodeResponseObject); ok {
 		if err := validResponse.VisitVerifySetupCodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListStorages operation middleware
+func (sh *strictHandler) ListStorages(w http.ResponseWriter, r *http.Request) {
+	var request ListStoragesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListStorages(ctx, request.(ListStoragesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListStorages")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListStoragesResponseObject); ok {
+		if err := validResponse.VisitListStoragesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateStorage operation middleware
+func (sh *strictHandler) CreateStorage(w http.ResponseWriter, r *http.Request) {
+	var request CreateStorageRequestObject
+
+	var body CreateStorageJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateStorage(ctx, request.(CreateStorageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateStorage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateStorageResponseObject); ok {
+		if err := validResponse.VisitCreateStorageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestStorageInput operation middleware
+func (sh *strictHandler) TestStorageInput(w http.ResponseWriter, r *http.Request) {
+	var request TestStorageInputRequestObject
+
+	var body TestStorageInputJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestStorageInput(ctx, request.(TestStorageInputRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestStorageInput")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestStorageInputResponseObject); ok {
+		if err := validResponse.VisitTestStorageInputResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteStorage operation middleware
+func (sh *strictHandler) DeleteStorage(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeleteStorageRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteStorage(ctx, request.(DeleteStorageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteStorage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteStorageResponseObject); ok {
+		if err := validResponse.VisitDeleteStorageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetStorage operation middleware
+func (sh *strictHandler) GetStorage(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetStorageRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetStorage(ctx, request.(GetStorageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetStorage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetStorageResponseObject); ok {
+		if err := validResponse.VisitGetStorageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateStorage operation middleware
+func (sh *strictHandler) UpdateStorage(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdateStorageRequestObject
+
+	request.Id = id
+
+	var body UpdateStorageJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateStorage(ctx, request.(UpdateStorageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateStorage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateStorageResponseObject); ok {
+		if err := validResponse.VisitUpdateStorageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestStorage operation middleware
+func (sh *strictHandler) TestStorage(w http.ResponseWriter, r *http.Request, id Id) {
+	var request TestStorageRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestStorage(ctx, request.(TestStorageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestStorage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestStorageResponseObject); ok {
+		if err := validResponse.VisitTestStorageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -1,0 +1,2 @@
+Stat(<config/>) failed: Stat: Access Denied.
+{"message_type":"exit_error","code":1,"message":"Fatal: unable to open config file: Stat: Access Denied.\ns3:http://127.0.0.1:19000/eb-test/repo1"}

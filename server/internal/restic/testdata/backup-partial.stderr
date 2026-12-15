@@ -1,0 +1,4 @@
+{"message_type":"error","error":{"message":"openfile for readdirnames failed: open /src/lockeddir: permission denied"},"during":"scan","item":"/src/lockeddir"}
+{"message_type":"error","error":{"message":"open /src/locked.txt: permission denied"},"during":"archival","item":"/src/locked.txt"}
+{"message_type":"error","error":{"message":"openfile for readdirnames failed: open /src/lockeddir: permission denied"},"during":"archival","item":"/src/lockeddir"}
+{"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}

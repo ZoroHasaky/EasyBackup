@@ -14,6 +14,7 @@ import (
 	"easybackup/internal/auth"
 	"easybackup/internal/db"
 	"easybackup/internal/httpx"
+	"easybackup/internal/storage"
 	"easybackup/internal/sysinfo"
 	"easybackup/internal/version"
 	"easybackup/internal/webui"
@@ -29,9 +30,10 @@ const (
 )
 
 type Deps struct {
-	DB   *db.DB
-	Auth *auth.Service
-	Log  *slog.Logger
+	DB       *db.DB
+	Auth     *auth.Service
+	Storages *storage.Service
+	Log      *slog.Logger
 	// SourceRoot、RestoreRoot 在初始化向导中列出（docs/04 §2.11）
 	SourceRoot  string
 	RestoreRoot string
@@ -43,6 +45,7 @@ type Deps struct {
 type Server struct {
 	db          *db.DB
 	auth        *auth.Service
+	storages    *storage.Service
 	log         *slog.Logger
 	sourceRoot  string
 	restoreRoot string
@@ -54,7 +57,7 @@ func NewServer(d Deps) *Server {
 	if tz == "" || tz == "Local" {
 		tz = "UTC"
 	}
-	return &Server{db: d.DB, auth: d.Auth, log: d.Log, sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz}
+	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, log: d.Log, sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz}
 }
 
 func (s *Server) GetSystemInfo(ctx context.Context, _ GetSystemInfoRequestObject) (GetSystemInfoResponseObject, error) {

@@ -22,6 +22,8 @@ tags:
     description: 初始化
   - name: auth
     description: 登录、会话和当前用户
+  - name: storages
+    description: 存储（docs/03 §2）
 security:
   - cookieAuth: []
 paths:
@@ -170,7 +172,138 @@ paths:
           description: 已修改
         default:
           $ref: "#/components/responses/Error"
+  /storages:
+    get:
+      tags: [storages]
+      operationId: listStorages
+      summary: 存储列表
+      responses:
+        "200":
+          description: 全部存储，按名称排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Storage"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [storages]
+      operationId: createStorage
+      summary: 新建存储
+      description: |
+        字段不合法时返回 bad_request，details.field 是字段名。名称重复返回 409 storage_name_taken。
+        保存前不自动测试连接，由界面先调用 POST /storages/test。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageInput"
+      responses:
+        "201":
+          description: 新建的存储
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Storage"
+        default:
+          $ref: "#/components/responses/Error"
+  /storages/test:
+    post:
+      tags: [storages]
+      operationId: testStorageInput
+      summary: 用表单内容测试连接，不保存
+      description: |
+        对存储下一个随机的探测路径执行 restic cat config（docs/03 §2.4），最长 30 秒。
+        修改已有存储时传 storageId，没有填的密钥、密码用原值补上。字段不合法时返回 bad_request。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageTestInput"
+      responses:
+        "200":
+          description: 测试结果。连接失败也是 200，ok 为 false，原因在 message 里
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /storages/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [storages]
+      operationId: getStorage
+      summary: 存储详情
+      responses:
+        "200":
+          description: 存储
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Storage"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [storages]
+      operationId: updateStorage
+      summary: 修改存储
+      description: 类型不能改。密钥、密码、rclone 配置不传或传空串表示保持原值。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageInput"
+      responses:
+        "200":
+          description: 修改后的存储
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Storage"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [storages]
+      operationId: deleteStorage
+      summary: 删除存储
+      description: 还有仓库使用它时返回 409 storage_in_use，details.repositories 是仓库数。不动远端的数据。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /storages/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [storages]
+      operationId: testStorage
+      summary: 测试已保存的存储
+      responses:
+        "200":
+          description: 测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        default:
+          $ref: "#/components/responses/Error"
 components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
   securitySchemes:
     cookieAuth:
       type: apiKey
@@ -292,6 +425,143 @@ components:
         newPassword:
           type: string
           maxLength: 256
+    StorageType:
+      type: string
+      enum: [s3, webdav, openlist, rclone]
+      description: s3 走 restic 原生的 S3 后端；其余走 rclone 后端（docs/03 §2.1）
+    S3Config:
+      type: object
+      properties:
+        preset:
+          type: string
+          enum: [aws, aliyun, tencent, r2, b2, minio, custom]
+          description: 服务商预设，决定默认的寻址方式
+        endpoint:
+          type: string
+          description: 主机名，可以带 http:// 或 https://，不带路径。不带协议时按 https
+          examples: [oss-cn-hangzhou.aliyuncs.com]
+        region:
+          type: string
+          examples: [oss-cn-hangzhou]
+        bucket:
+          type: string
+        accessKey:
+          type: string
+        bucketLookup:
+          type: string
+          enum: [auto, dns, path]
+          description: 不填时按预设
+    WebdavConfig:
+      type: object
+      properties:
+        url:
+          type: string
+          description: WebDAV 地址。openlist 类型不填时是 http://openlist:5244/dav
+          examples: [https://dav.jianguoyun.com/dav]
+        vendor:
+          type: string
+          enum: [other, nextcloud, owncloud, sharepoint, sharepoint-ntlm, fastmail, infinitescale, rclone]
+          description: rclone 的 webdav 厂商类型。openlist 固定为 other
+        user:
+          type: string
+    Storage:
+      type: object
+      required: [id, name, type, summary, basePath, proxy, tpsLimit, secretSet, repositories, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          $ref: "#/components/schemas/StorageType"
+        summary:
+          type: string
+          description: 列表里显示的概要：Endpoint 和 Bucket，或地址，或 rclone 的类型
+        s3:
+          $ref: "#/components/schemas/S3Config"
+        webdav:
+          $ref: "#/components/schemas/WebdavConfig"
+        rcloneType:
+          type: string
+          description: rclone 类型的存储：粘贴的配置段里的后端类型，例如 onedrive。配置内容不回显
+        basePath:
+          type: string
+          description: 桶里的前缀或网盘里的目录，仓库路径接在它后面
+        proxy:
+          type: string
+          description: HTTP 代理地址，空串表示沿用容器的设置
+        tpsLimit:
+          type: number
+          description: rclone 类存储的请求速率上限（每秒请求数），0 表示不限
+        secretSet:
+          type: boolean
+          description: 密钥、密码或 rclone 配置已保存。敏感字段只写不读（docs/03 §12）
+        repositories:
+          type: integer
+          description: 使用这个存储的仓库数
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    StorageInput:
+      type: object
+      required: [name, type]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        type:
+          $ref: "#/components/schemas/StorageType"
+        s3:
+          $ref: "#/components/schemas/S3Config"
+        webdav:
+          $ref: "#/components/schemas/WebdavConfig"
+        secretKey:
+          type: string
+          maxLength: 1024
+          description: s3 的 Secret Key
+        password:
+          type: string
+          maxLength: 1024
+          description: webdav、openlist 的密码
+        rcloneConfig:
+          type: string
+          maxLength: 65536
+          description: rclone 类型：rclone config show <名称> 的输出，只接受一段，不接受 crypt 等包装类型
+        basePath:
+          type: string
+          maxLength: 512
+        proxy:
+          type: string
+          maxLength: 512
+        tpsLimit:
+          type: number
+          minimum: 0
+          maximum: 1000
+    StorageTestInput:
+      allOf:
+        - $ref: "#/components/schemas/StorageInput"
+        - type: object
+          properties:
+            storageId:
+              type: string
+              format: uuid
+              description: 修改已有存储时传，没有填的敏感字段用原值补上
+    TestResult:
+      type: object
+      required: [ok, message, durationMs]
+      properties:
+        ok:
+          type: boolean
+        message:
+          type: string
+          description: 失败时 restic 和 rclone 的报错，原样显示，不改写
+        durationMs:
+          type: integer
+          format: int64
     User:
       type: object
       required: [id, username]

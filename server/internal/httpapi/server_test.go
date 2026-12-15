@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -15,7 +16,10 @@ import (
 
 	"easybackup/internal/auth"
 	"easybackup/internal/db"
+	"easybackup/internal/logging"
+	"easybackup/internal/restic"
 	"easybackup/internal/secrets"
+	"easybackup/internal/storage"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -51,7 +55,13 @@ func newTestServer(t *testing.T, trusted ...netip.Prefix) *testServer {
 	if err := os.MkdirAll(filepath.Join(src, "photos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(Deps{DB: d, Auth: a, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
+	box, err := secrets.NewBox(bytes.Repeat([]byte{5}, secrets.MasterKeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engines := storage.Engines{RunDir: filepath.Join(dir, "run"), CacheDir: filepath.Join(dir, "cache")}
+	st := storage.NewService(d, box, &logging.Secrets{}, engines, &restic.Runner{}, quiet)
+	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
 	return &testServer{s: s, h: NewRouter(s, trusted), code: code}
 }
 
@@ -259,5 +269,63 @@ func TestSecureCookieBehindHTTPSProxy(t *testing.T) {
 	ts.h.ServeHTTP(rec, r)
 	if c := sessionFrom(t, rec); !c.Secure {
 		t.Fatalf("cookie should be Secure behind an HTTPS proxy: %+v", c)
+	}
+}
+
+func TestStoragesAPI(t *testing.T) {
+	ts := newTestServer(t)
+	ts.setup(t)
+	in := map[string]any{"name": "oss", "type": "s3", "secretKey": "wJalrXUtnFEMI-secret", "basePath": "restic",
+		"s3": map[string]any{"preset": "aliyun", "endpoint": "oss-cn-hangzhou.aliyuncs.com", "region": "oss-cn-hangzhou", "bucket": "nas", "accessKey": "AKID"}}
+	rec := ts.json(http.MethodPost, "/api/v1/storages", in)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	// 敏感字段只写不读
+	if strings.Contains(rec.Body.String(), "wJalrXUtnFEMI") {
+		t.Fatalf("secret in response: %s", rec.Body)
+	}
+	var st Storage
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.SecretSet || *st.S3.BucketLookup != "dns" || *st.S3.Endpoint != "https://oss-cn-hangzhou.aliyuncs.com" || st.Summary != "oss-cn-hangzhou.aliyuncs.com / nas" {
+		t.Fatalf("%+v", st)
+	}
+	if rec := ts.json(http.MethodPost, "/api/v1/storages", in); errorCode(t, rec) != "storage_name_taken" || rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate: %d %s", rec.Code, rec.Body)
+	}
+	bad := map[string]any{"name": "x", "type": "s3", "s3": map[string]any{"endpoint": "e.example.com/path", "bucket": "b", "accessKey": "a"}, "secretKey": "s"}
+	rec = ts.json(http.MethodPost, "/api/v1/storages", bad)
+	var e ErrorResponse
+	json.Unmarshal(rec.Body.Bytes(), &e)
+	if rec.Code != http.StatusBadRequest || e.Error.Details == nil || (*e.Error.Details)["field"] != "endpoint" {
+		t.Fatalf("bad endpoint: %d %s", rec.Code, rec.Body)
+	}
+
+	// 修改时不传密钥表示保持原值
+	in["name"] = "oss-2"
+	delete(in, "secretKey")
+	rec = ts.json(http.MethodPut, "/api/v1/storages/"+st.Id.String(), in)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"secretSet":true`) || !strings.Contains(rec.Body.String(), `"oss-2"`) {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body)
+	}
+	rec = ts.do(http.MethodGet, "/api/v1/storages", "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"repositories":0`) {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodDelete, "/api/v1/storages/"+st.Id.String(), "application/json", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/storages/"+st.Id.String(), "", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("get deleted: %d", rec.Code)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/storages/not-a-uuid", "", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad id: %d", rec.Code)
+	}
+	// 未登录不能访问
+	ts.cookie = nil
+	if rec := ts.do(http.MethodGet, "/api/v1/storages", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous: %d", rec.Code)
 	}
 }

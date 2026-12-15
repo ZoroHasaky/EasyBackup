@@ -4,6 +4,30 @@
 
 package store
 
+import (
+	"database/sql"
+)
+
+type Repository struct {
+	ID               string
+	Name             string
+	StorageID        string
+	Path             string
+	PasswordEnc      []byte
+	RepoID           string
+	OptionsJson      string
+	PruneCron        string
+	CheckCron        string
+	CheckReadPercent int64
+	StatsJson        string
+	StatsAt          sql.NullInt64
+	LastCheckAt      sql.NullInt64
+	LastCheckStatus  string
+	KitDownloadedAt  sql.NullInt64
+	CreatedAt        int64
+	UpdatedAt        int64
+}
+
 type Session struct {
 	ID         string
 	UserID     string
@@ -20,6 +44,19 @@ type Setting struct {
 	Key       string
 	Value     string
 	UpdatedAt int64
+}
+
+type Storage struct {
+	ID         string
+	Name       string
+	Type       string
+	ConfigJson string
+	SecretEnc  []byte
+	BasePath   string
+	Proxy      string
+	TpsLimit   float64
+	CreatedAt  int64
+	UpdatedAt  int64
 }
 
 type User struct {

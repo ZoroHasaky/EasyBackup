@@ -164,6 +164,9 @@ func (d *DB) Close() error { return d.sql.Close() }
 // Queries 返回不在事务中的查询。
 func (d *DB) Queries() *store.Queries { return d.q }
 
+// Sql 返回底层的连接，只给测试和 sqlc 表达不了的语句用。
+func (d *DB) Sql() *sql.DB { return d.sql }
+
 // Tx 在一个写事务中执行 fn。fn 返回错误时回滚。
 func (d *DB) Tx(ctx context.Context, fn func(q *store.Queries) error) error {
 	tx, err := d.sql.BeginTx(ctx, nil)

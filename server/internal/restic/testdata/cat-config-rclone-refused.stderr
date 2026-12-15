@@ -1,0 +1,2 @@
+rclone: 2026/12/15 09:47:22 CRITICAL: Failed to create file system for "eb:backups/repo1": read metadata failed: Propfind "http://127.0.0.1:19099/backups/repo1": dial tcp 127.0.0.1:19099: connectex: No connection could be made because the target machine actively refused it.
+{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository at rclone:eb:backups/repo1: error talking HTTP to rclone: exit status 1"}
