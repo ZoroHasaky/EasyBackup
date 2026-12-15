@@ -23,6 +23,7 @@ import (
 	"easybackup/internal/engine"
 	"easybackup/internal/events"
 	"easybackup/internal/logging"
+	"easybackup/internal/notify"
 	"easybackup/internal/plan"
 	"easybackup/internal/repository"
 	"easybackup/internal/restic"
@@ -81,7 +82,8 @@ func newTestServer(t *testing.T, trusted ...netip.Prefix) *testServer {
 	repos := repository.NewService(d, box, &logging.Secrets{}, st, eng, broker, quiet)
 	sched := scheduler.New(time.UTC, quiet)
 	plans := plan.NewService(d, repos, eng, sched, broker, quiet, src)
-	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Repos: repos, Plans: plans, Engine: eng, Events: broker, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
+	nt := notify.NewService(d, box, &logging.Secrets{}, quiet)
+	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Repos: repos, Plans: plans, Notify: nt, Engine: eng, Events: broker, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
 	return &testServer{s: s, engine: eng, h: NewRouter(s, trusted), code: code}
 }
 
@@ -496,5 +498,58 @@ func TestPlansAPI(t *testing.T) {
 	}
 	if rec := ts.do(http.MethodPost, "/api/v1/repositories/6f1c2a5e-8f0b-4c3d-9e2a-1b7d5c4a3f20/snapshots/abc/pin", "application/json", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad snapshot id: %d", rec.Code)
+	}
+}
+
+func TestNotifyAPI(t *testing.T) {
+	ts := newTestServer(t)
+	ts.setup(t)
+	var got []map[string]any
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		got = append(got, m)
+	}))
+	defer hook.Close()
+	in := map[string]any{"name": "hook", "type": "webhook", "secret": map[string]any{"url": hook.URL + "/x?token=secret-in-url"}}
+	// 发送测试：不保存
+	rec := ts.json(http.MethodPost, "/api/v1/notify/channels/test", in)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) || len(got) != 1 || got[0]["event"] != "test" {
+		t.Fatalf("test input: %d %s %v", rec.Code, rec.Body, got)
+	}
+	rec = ts.json(http.MethodPost, "/api/v1/notify/channels", in)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var c NotifyChannel
+	json.Unmarshal(rec.Body.Bytes(), &c)
+	// 地址只写不读：响应里没有地址，只有“已设置”
+	if strings.Contains(rec.Body.String(), "secret-in-url") || len(c.SecretSet) != 1 || c.SecretSet[0] != "url" || !c.Enabled ||
+		c.Summary != "POST "+strings.TrimPrefix(hook.URL, "http://") {
+		t.Fatalf("create body %s", rec.Body)
+	}
+	if rec := ts.json(http.MethodPost, "/api/v1/notify/channels", in); errorCode(t, rec) != "channel_name_taken" {
+		t.Fatalf("duplicate: %s", rec.Body)
+	}
+	if rec := ts.json(http.MethodPost, "/api/v1/notify/channels", map[string]any{"name": "x", "type": "bark"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid: %s", rec.Body)
+	}
+	base := "/api/v1/notify/channels/" + c.Id.String()
+	// 修改：不传地址时保持原值，测试仍然发到原地址
+	rec = ts.json(http.MethodPut, base, map[string]any{"name": "hook2", "type": "webhook", "config": map[string]any{"method": "PUT"}})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"method":"PUT"`) {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.json(http.MethodPost, base+"/test", nil); !strings.Contains(rec.Body.String(), `"ok":true`) || len(got) != 2 {
+		t.Fatalf("test saved: %s", rec.Body)
+	}
+	if rec := ts.json(http.MethodPut, base+"/enabled", map[string]any{"enabled": false}); !strings.Contains(rec.Body.String(), `"enabled":false`) {
+		t.Fatalf("disable: %s", rec.Body)
+	}
+	if rec := ts.json(http.MethodDelete, base, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	if rec := ts.json(http.MethodGet, base, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("get deleted: %d", rec.Code)
 	}
 }

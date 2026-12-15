@@ -8,6 +8,17 @@ import (
 	"database/sql"
 )
 
+type NotifyChannel struct {
+	ID         string
+	Name       string
+	Type       string
+	ConfigJson string
+	SecretEnc  []byte
+	Enabled    int64
+	CreatedAt  int64
+	UpdatedAt  int64
+}
+
 type Plan struct {
 	ID            string
 	Name          string

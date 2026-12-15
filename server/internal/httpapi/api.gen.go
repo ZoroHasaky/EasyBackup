@@ -52,6 +52,63 @@ func (e GroupStatus) Valid() bool {
 	}
 }
 
+// Defines values for NotifyChannelType.
+const (
+	Bark     NotifyChannelType = "bark"
+	Dingtalk NotifyChannelType = "dingtalk"
+	Feishu   NotifyChannelType = "feishu"
+	Ntfy     NotifyChannelType = "ntfy"
+	Smtp     NotifyChannelType = "smtp"
+	Telegram NotifyChannelType = "telegram"
+	Webhook  NotifyChannelType = "webhook"
+	Wecom    NotifyChannelType = "wecom"
+)
+
+// Valid indicates whether the value is a known member of the NotifyChannelType enum.
+func (e NotifyChannelType) Valid() bool {
+	switch e {
+	case Bark:
+		return true
+	case Dingtalk:
+		return true
+	case Feishu:
+		return true
+	case Ntfy:
+		return true
+	case Smtp:
+		return true
+	case Telegram:
+		return true
+	case Webhook:
+		return true
+	case Wecom:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotifyConfigSecurity.
+const (
+	None     NotifyConfigSecurity = "none"
+	Ssl      NotifyConfigSecurity = "ssl"
+	Starttls NotifyConfigSecurity = "starttls"
+)
+
+// Valid indicates whether the value is a known member of the NotifyConfigSecurity enum.
+func (e NotifyConfigSecurity) Valid() bool {
+	switch e {
+	case None:
+		return true
+	case Ssl:
+		return true
+	case Starttls:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RepositoryLastCheckStatus.
 const (
 	RepositoryLastCheckStatusFailed RepositoryLastCheckStatus = "failed"
@@ -395,6 +452,132 @@ type MountedDir struct {
 
 	// ReadOnly 是否只读挂载（只在 Linux 上能判断，其他平台为 false）
 	ReadOnly bool `json:"readOnly"`
+}
+
+// NotifyChannel defines model for NotifyChannel.
+type NotifyChannel struct {
+	// Config 不敏感的字段。只有对应类型用到的字段有值
+	Config    NotifyConfig       `json:"config"`
+	CreatedAt time.Time          `json:"createdAt"`
+	Enabled   bool               `json:"enabled"`
+	Id        openapi_types.UUID `json:"id"`
+	Name      string             `json:"name"`
+
+	// SecretSet 已设置的敏感字段名，例如 [url, signSecret]
+	SecretSet []string `json:"secretSet"`
+
+	// Summary 列表里显示的概要：收件人，或服务器的主机名。地址里常带密钥，不直接显示
+	Summary string `json:"summary"`
+
+	// Type smtp 是邮件；wecom、dingtalk、feishu、bark、telegram、ntfy 是 Webhook 的预设；webhook 是自定义（docs/03 §10.1）
+	Type      NotifyChannelType `json:"type"`
+	UpdatedAt time.Time         `json:"updatedAt"`
+}
+
+// NotifyChannelInput defines model for NotifyChannelInput.
+type NotifyChannelInput struct {
+	// Config 不敏感的字段。只有对应类型用到的字段有值
+	Config *NotifyConfig `json:"config,omitempty"`
+
+	// Enabled 不传时为 true
+	Enabled *bool  `json:"enabled,omitempty"`
+	Name    string `json:"name"`
+
+	// Secret 敏感的字段，只写不读。修改时不传或传空串表示保持原值
+	Secret *NotifySecret `json:"secret,omitempty"`
+
+	// Type smtp 是邮件；wecom、dingtalk、feishu、bark、telegram、ntfy 是 Webhook 的预设；webhook 是自定义（docs/03 §10.1）
+	Type NotifyChannelType `json:"type"`
+}
+
+// NotifyChannelTestInput defines model for NotifyChannelTestInput.
+type NotifyChannelTestInput struct {
+	// ChannelId 修改已有渠道时传，没有填的敏感字段用原值补上
+	ChannelId *openapi_types.UUID `json:"channelId,omitempty"`
+
+	// Config 不敏感的字段。只有对应类型用到的字段有值
+	Config *NotifyConfig `json:"config,omitempty"`
+
+	// Enabled 不传时为 true
+	Enabled *bool  `json:"enabled,omitempty"`
+	Name    string `json:"name"`
+
+	// Secret 敏感的字段，只写不读。修改时不传或传空串表示保持原值
+	Secret *NotifySecret `json:"secret,omitempty"`
+
+	// Type smtp 是邮件；wecom、dingtalk、feishu、bark、telegram、ntfy 是 Webhook 的预设；webhook 是自定义（docs/03 §10.1）
+	Type NotifyChannelType `json:"type"`
+}
+
+// NotifyChannelType smtp 是邮件；wecom、dingtalk、feishu、bark、telegram、ntfy 是 Webhook 的预设；webhook 是自定义（docs/03 §10.1）
+type NotifyChannelType string
+
+// NotifyConfig 不敏感的字段。只有对应类型用到的字段有值
+type NotifyConfig struct {
+	// BodyTemplate 自定义 Webhook 的请求体，Go text/template 语法。可用 .Title、.Text、.Event、.Level、.Instance、.Plan，
+	// json 函数把值转成 JSON 字符串，例如 {"text": {{json .Text}}}。不填时用默认模板
+	BodyTemplate *string `json:"bodyTemplate,omitempty"`
+
+	// ChatId telegram 的 Chat ID
+	ChatId *string `json:"chatId,omitempty"`
+
+	// ContentType 自定义 Webhook 的 Content-Type，默认 application/json
+	ContentType *string `json:"contentType,omitempty"`
+
+	// From 发件人，可以带显示名
+	//
+	// Examples: EasyBackup <me@example.com>
+	From *string `json:"from,omitempty"`
+
+	// Group bark 的通知分组，不填时是 EasyBackup
+	Group *string `json:"group,omitempty"`
+
+	// Host smtp 服务器，不带端口
+	Host *string `json:"host,omitempty"`
+
+	// Method 自定义 Webhook 的方法，POST 或 PUT，默认 POST
+	Method *string `json:"method,omitempty"`
+
+	// Port smtp 端口。不填时按加密方式：ssl 465、starttls 587、none 25
+	Port     *int                  `json:"port,omitempty"`
+	Security *NotifyConfigSecurity `json:"security,omitempty"`
+
+	// Server bark、telegram、ntfy 的服务器地址。不填时是 https://api.day.app、https://api.telegram.org、https://ntfy.sh
+	Server *string `json:"server,omitempty"`
+
+	// To 收件人，1 到 20 个
+	To       *[]string `json:"to,omitempty"`
+	Username *string   `json:"username,omitempty"`
+}
+
+// NotifyConfigSecurity defines model for NotifyConfig.Security.
+type NotifyConfigSecurity string
+
+// NotifySecret 敏感的字段，只写不读。修改时不传或传空串表示保持原值
+type NotifySecret struct {
+	// BotToken telegram 的 Bot Token
+	BotToken *string `json:"botToken,omitempty"`
+
+	// DeviceKey bark 的设备 Key
+	DeviceKey *string `json:"deviceKey,omitempty"`
+
+	// Headers 自定义 Webhook 的请求头
+	Headers *map[string]string `json:"headers,omitempty"`
+
+	// Password smtp 的密码或授权码
+	Password *string `json:"password,omitempty"`
+
+	// SignSecret 钉钉的加签密钥（SEC 开头）、飞书的签名密钥，可选
+	SignSecret *string `json:"signSecret,omitempty"`
+
+	// Token ntfy 的访问令牌，可选
+	Token *string `json:"token,omitempty"`
+
+	// Topic ntfy 的主题。在 ntfy.sh 上知道主题就能订阅，按密码对待
+	Topic *string `json:"topic,omitempty"`
+
+	// Url wecom、dingtalk、feishu、webhook 的地址（地址里带 key 或 access_token）
+	Url *string `json:"url,omitempty"`
 }
 
 // Plan defines model for Plan.
@@ -919,6 +1102,11 @@ type ListDirectoryParams struct {
 // ListDirectoryParamsRoot defines parameters for ListDirectory.
 type ListDirectoryParamsRoot string
 
+// SetNotifyChannelEnabledJSONBody defines body for SetNotifyChannelEnabled for application/json ContentType.
+type SetNotifyChannelEnabledJSONBody struct {
+	Enabled bool `json:"enabled"`
+}
+
 // SetPlanEnabledJSONBody defines body for SetPlanEnabled for application/json ContentType.
 type SetPlanEnabledJSONBody struct {
 	Enabled bool `json:"enabled"`
@@ -956,6 +1144,18 @@ type LoginJSONRequestBody = LoginInput
 
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = ChangePasswordInput
+
+// CreateNotifyChannelJSONRequestBody defines body for CreateNotifyChannel for application/json ContentType.
+type CreateNotifyChannelJSONRequestBody = NotifyChannelInput
+
+// TestNotifyChannelInputJSONRequestBody defines body for TestNotifyChannelInput for application/json ContentType.
+type TestNotifyChannelInputJSONRequestBody = NotifyChannelTestInput
+
+// UpdateNotifyChannelJSONRequestBody defines body for UpdateNotifyChannel for application/json ContentType.
+type UpdateNotifyChannelJSONRequestBody = NotifyChannelInput
+
+// SetNotifyChannelEnabledJSONRequestBody defines body for SetNotifyChannelEnabled for application/json ContentType.
+type SetNotifyChannelEnabledJSONRequestBody SetNotifyChannelEnabledJSONBody
 
 // CreatePlanJSONRequestBody defines body for CreatePlan for application/json ContentType.
 type CreatePlanJSONRequestBody = PlanInput
@@ -1013,6 +1213,30 @@ type ServerInterface interface {
 	// ChangePassword 修改密码
 	// (PUT /me/password)
 	ChangePassword(w http.ResponseWriter, r *http.Request)
+	// ListNotifyChannels 通知渠道列表
+	// (GET /notify/channels)
+	ListNotifyChannels(w http.ResponseWriter, r *http.Request)
+	// CreateNotifyChannel 新建通知渠道
+	// (POST /notify/channels)
+	CreateNotifyChannel(w http.ResponseWriter, r *http.Request)
+	// TestNotifyChannelInput 用表单内容发送测试消息，不保存
+	// (POST /notify/channels/test)
+	TestNotifyChannelInput(w http.ResponseWriter, r *http.Request)
+	// DeleteNotifyChannel 删除渠道
+	// (DELETE /notify/channels/{id})
+	DeleteNotifyChannel(w http.ResponseWriter, r *http.Request, id Id)
+	// GetNotifyChannel 渠道详情
+	// (GET /notify/channels/{id})
+	GetNotifyChannel(w http.ResponseWriter, r *http.Request, id Id)
+	// UpdateNotifyChannel 修改渠道
+	// (PUT /notify/channels/{id})
+	UpdateNotifyChannel(w http.ResponseWriter, r *http.Request, id Id)
+	// SetNotifyChannelEnabled 启用或停用渠道
+	// (PUT /notify/channels/{id}/enabled)
+	SetNotifyChannelEnabled(w http.ResponseWriter, r *http.Request, id Id)
+	// TestNotifyChannel 用已保存的渠道发送测试消息
+	// (POST /notify/channels/{id}/test)
+	TestNotifyChannel(w http.ResponseWriter, r *http.Request, id Id)
 	// ListPlans 备份任务列表
 	// (GET /plans)
 	ListPlans(w http.ResponseWriter, r *http.Request)
@@ -1177,6 +1401,54 @@ func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
 // ChangePassword 修改密码
 // (PUT /me/password)
 func (_ Unimplemented) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListNotifyChannels 通知渠道列表
+// (GET /notify/channels)
+func (_ Unimplemented) ListNotifyChannels(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateNotifyChannel 新建通知渠道
+// (POST /notify/channels)
+func (_ Unimplemented) CreateNotifyChannel(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TestNotifyChannelInput 用表单内容发送测试消息，不保存
+// (POST /notify/channels/test)
+func (_ Unimplemented) TestNotifyChannelInput(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteNotifyChannel 删除渠道
+// (DELETE /notify/channels/{id})
+func (_ Unimplemented) DeleteNotifyChannel(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetNotifyChannel 渠道详情
+// (GET /notify/channels/{id})
+func (_ Unimplemented) GetNotifyChannel(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateNotifyChannel 修改渠道
+// (PUT /notify/channels/{id})
+func (_ Unimplemented) UpdateNotifyChannel(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetNotifyChannelEnabled 启用或停用渠道
+// (PUT /notify/channels/{id}/enabled)
+func (_ Unimplemented) SetNotifyChannelEnabled(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TestNotifyChannel 用已保存的渠道发送测试消息
+// (POST /notify/channels/{id}/test)
+func (_ Unimplemented) TestNotifyChannel(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1546,6 +1818,178 @@ func (siw *ServerInterfaceWrapper) ChangePassword(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ChangePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNotifyChannels operation middleware
+func (siw *ServerInterfaceWrapper) ListNotifyChannels(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNotifyChannels(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateNotifyChannel operation middleware
+func (siw *ServerInterfaceWrapper) CreateNotifyChannel(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateNotifyChannel(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestNotifyChannelInput operation middleware
+func (siw *ServerInterfaceWrapper) TestNotifyChannelInput(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestNotifyChannelInput(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteNotifyChannel operation middleware
+func (siw *ServerInterfaceWrapper) DeleteNotifyChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteNotifyChannel(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNotifyChannel operation middleware
+func (siw *ServerInterfaceWrapper) GetNotifyChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNotifyChannel(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateNotifyChannel operation middleware
+func (siw *ServerInterfaceWrapper) UpdateNotifyChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateNotifyChannel(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetNotifyChannelEnabled operation middleware
+func (siw *ServerInterfaceWrapper) SetNotifyChannelEnabled(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetNotifyChannelEnabled(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestNotifyChannel operation middleware
+func (siw *ServerInterfaceWrapper) TestNotifyChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestNotifyChannel(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2957,6 +3401,30 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/repositories/{id}/snapshots/{sid}/unpin", wrapper.UnpinSnapshot)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/notify/channels", wrapper.ListNotifyChannels)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/notify/channels", wrapper.CreateNotifyChannel)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/notify/channels/test", wrapper.TestNotifyChannelInput)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/notify/channels/{id}", wrapper.DeleteNotifyChannel)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/notify/channels/{id}", wrapper.GetNotifyChannel)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/notify/channels/{id}", wrapper.UpdateNotifyChannel)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/notify/channels/{id}/enabled", wrapper.SetNotifyChannelEnabled)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/notify/channels/{id}/test", wrapper.TestNotifyChannel)
+	})
 
 	return r
 }
@@ -3133,6 +3601,313 @@ type ChangePassworddefaultJSONResponse struct {
 }
 
 func (response ChangePassworddefaultJSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotifyChannelsRequestObject struct {
+}
+
+type ListNotifyChannelsResponseObject interface {
+	VisitListNotifyChannelsResponse(w http.ResponseWriter) error
+}
+
+type ListNotifyChannels200JSONResponse []NotifyChannel
+
+func (response ListNotifyChannels200JSONResponse) VisitListNotifyChannelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotifyChannelsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListNotifyChannelsdefaultJSONResponse) VisitListNotifyChannelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNotifyChannelRequestObject struct {
+	Body *CreateNotifyChannelJSONRequestBody
+}
+
+type CreateNotifyChannelResponseObject interface {
+	VisitCreateNotifyChannelResponse(w http.ResponseWriter) error
+}
+
+type CreateNotifyChannel201JSONResponse NotifyChannel
+
+func (response CreateNotifyChannel201JSONResponse) VisitCreateNotifyChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNotifyChanneldefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CreateNotifyChanneldefaultJSONResponse) VisitCreateNotifyChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestNotifyChannelInputRequestObject struct {
+	Body *TestNotifyChannelInputJSONRequestBody
+}
+
+type TestNotifyChannelInputResponseObject interface {
+	VisitTestNotifyChannelInputResponse(w http.ResponseWriter) error
+}
+
+type TestNotifyChannelInput200JSONResponse TestResult
+
+func (response TestNotifyChannelInput200JSONResponse) VisitTestNotifyChannelInputResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestNotifyChannelInputdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response TestNotifyChannelInputdefaultJSONResponse) VisitTestNotifyChannelInputResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteNotifyChannelRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeleteNotifyChannelResponseObject interface {
+	VisitDeleteNotifyChannelResponse(w http.ResponseWriter) error
+}
+
+type DeleteNotifyChannel204Response struct {
+}
+
+func (response DeleteNotifyChannel204Response) VisitDeleteNotifyChannelResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteNotifyChanneldefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DeleteNotifyChanneldefaultJSONResponse) VisitDeleteNotifyChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNotifyChannelRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetNotifyChannelResponseObject interface {
+	VisitGetNotifyChannelResponse(w http.ResponseWriter) error
+}
+
+type GetNotifyChannel200JSONResponse NotifyChannel
+
+func (response GetNotifyChannel200JSONResponse) VisitGetNotifyChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNotifyChanneldefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetNotifyChanneldefaultJSONResponse) VisitGetNotifyChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateNotifyChannelRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdateNotifyChannelJSONRequestBody
+}
+
+type UpdateNotifyChannelResponseObject interface {
+	VisitUpdateNotifyChannelResponse(w http.ResponseWriter) error
+}
+
+type UpdateNotifyChannel200JSONResponse NotifyChannel
+
+func (response UpdateNotifyChannel200JSONResponse) VisitUpdateNotifyChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateNotifyChanneldefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response UpdateNotifyChanneldefaultJSONResponse) VisitUpdateNotifyChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetNotifyChannelEnabledRequestObject struct {
+	Id   Id `json:"id"`
+	Body *SetNotifyChannelEnabledJSONRequestBody
+}
+
+type SetNotifyChannelEnabledResponseObject interface {
+	VisitSetNotifyChannelEnabledResponse(w http.ResponseWriter) error
+}
+
+type SetNotifyChannelEnabled200JSONResponse NotifyChannel
+
+func (response SetNotifyChannelEnabled200JSONResponse) VisitSetNotifyChannelEnabledResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetNotifyChannelEnableddefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SetNotifyChannelEnableddefaultJSONResponse) VisitSetNotifyChannelEnabledResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestNotifyChannelRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type TestNotifyChannelResponseObject interface {
+	VisitTestNotifyChannelResponse(w http.ResponseWriter) error
+}
+
+type TestNotifyChannel200JSONResponse TestResult
+
+func (response TestNotifyChannel200JSONResponse) VisitTestNotifyChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestNotifyChanneldefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response TestNotifyChanneldefaultJSONResponse) VisitTestNotifyChannelResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -4857,6 +5632,30 @@ type StrictServerInterface interface {
 	// ChangePassword 修改密码
 	// (PUT /me/password)
 	ChangePassword(ctx context.Context, request ChangePasswordRequestObject) (ChangePasswordResponseObject, error)
+	// ListNotifyChannels 通知渠道列表
+	// (GET /notify/channels)
+	ListNotifyChannels(ctx context.Context, request ListNotifyChannelsRequestObject) (ListNotifyChannelsResponseObject, error)
+	// CreateNotifyChannel 新建通知渠道
+	// (POST /notify/channels)
+	CreateNotifyChannel(ctx context.Context, request CreateNotifyChannelRequestObject) (CreateNotifyChannelResponseObject, error)
+	// TestNotifyChannelInput 用表单内容发送测试消息，不保存
+	// (POST /notify/channels/test)
+	TestNotifyChannelInput(ctx context.Context, request TestNotifyChannelInputRequestObject) (TestNotifyChannelInputResponseObject, error)
+	// DeleteNotifyChannel 删除渠道
+	// (DELETE /notify/channels/{id})
+	DeleteNotifyChannel(ctx context.Context, request DeleteNotifyChannelRequestObject) (DeleteNotifyChannelResponseObject, error)
+	// GetNotifyChannel 渠道详情
+	// (GET /notify/channels/{id})
+	GetNotifyChannel(ctx context.Context, request GetNotifyChannelRequestObject) (GetNotifyChannelResponseObject, error)
+	// UpdateNotifyChannel 修改渠道
+	// (PUT /notify/channels/{id})
+	UpdateNotifyChannel(ctx context.Context, request UpdateNotifyChannelRequestObject) (UpdateNotifyChannelResponseObject, error)
+	// SetNotifyChannelEnabled 启用或停用渠道
+	// (PUT /notify/channels/{id}/enabled)
+	SetNotifyChannelEnabled(ctx context.Context, request SetNotifyChannelEnabledRequestObject) (SetNotifyChannelEnabledResponseObject, error)
+	// TestNotifyChannel 用已保存的渠道发送测试消息
+	// (POST /notify/channels/{id}/test)
+	TestNotifyChannel(ctx context.Context, request TestNotifyChannelRequestObject) (TestNotifyChannelResponseObject, error)
 	// ListPlans 备份任务列表
 	// (GET /plans)
 	ListPlans(ctx context.Context, request ListPlansRequestObject) (ListPlansResponseObject, error)
@@ -5162,6 +5961,236 @@ func (sh *strictHandler) ChangePassword(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ChangePasswordResponseObject); ok {
 		if err := validResponse.VisitChangePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNotifyChannels operation middleware
+func (sh *strictHandler) ListNotifyChannels(w http.ResponseWriter, r *http.Request) {
+	var request ListNotifyChannelsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListNotifyChannels(ctx, request.(ListNotifyChannelsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNotifyChannels")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNotifyChannelsResponseObject); ok {
+		if err := validResponse.VisitListNotifyChannelsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateNotifyChannel operation middleware
+func (sh *strictHandler) CreateNotifyChannel(w http.ResponseWriter, r *http.Request) {
+	var request CreateNotifyChannelRequestObject
+
+	var body CreateNotifyChannelJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateNotifyChannel(ctx, request.(CreateNotifyChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateNotifyChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateNotifyChannelResponseObject); ok {
+		if err := validResponse.VisitCreateNotifyChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestNotifyChannelInput operation middleware
+func (sh *strictHandler) TestNotifyChannelInput(w http.ResponseWriter, r *http.Request) {
+	var request TestNotifyChannelInputRequestObject
+
+	var body TestNotifyChannelInputJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestNotifyChannelInput(ctx, request.(TestNotifyChannelInputRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestNotifyChannelInput")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestNotifyChannelInputResponseObject); ok {
+		if err := validResponse.VisitTestNotifyChannelInputResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteNotifyChannel operation middleware
+func (sh *strictHandler) DeleteNotifyChannel(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeleteNotifyChannelRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteNotifyChannel(ctx, request.(DeleteNotifyChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteNotifyChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteNotifyChannelResponseObject); ok {
+		if err := validResponse.VisitDeleteNotifyChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNotifyChannel operation middleware
+func (sh *strictHandler) GetNotifyChannel(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetNotifyChannelRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetNotifyChannel(ctx, request.(GetNotifyChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNotifyChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNotifyChannelResponseObject); ok {
+		if err := validResponse.VisitGetNotifyChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateNotifyChannel operation middleware
+func (sh *strictHandler) UpdateNotifyChannel(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdateNotifyChannelRequestObject
+
+	request.Id = id
+
+	var body UpdateNotifyChannelJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateNotifyChannel(ctx, request.(UpdateNotifyChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateNotifyChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateNotifyChannelResponseObject); ok {
+		if err := validResponse.VisitUpdateNotifyChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetNotifyChannelEnabled operation middleware
+func (sh *strictHandler) SetNotifyChannelEnabled(w http.ResponseWriter, r *http.Request, id Id) {
+	var request SetNotifyChannelEnabledRequestObject
+
+	request.Id = id
+
+	var body SetNotifyChannelEnabledJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetNotifyChannelEnabled(ctx, request.(SetNotifyChannelEnabledRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetNotifyChannelEnabled")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetNotifyChannelEnabledResponseObject); ok {
+		if err := validResponse.VisitSetNotifyChannelEnabledResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestNotifyChannel operation middleware
+func (sh *strictHandler) TestNotifyChannel(w http.ResponseWriter, r *http.Request, id Id) {
+	var request TestNotifyChannelRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestNotifyChannel(ctx, request.(TestNotifyChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestNotifyChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestNotifyChannelResponseObject); ok {
+		if err := validResponse.VisitTestNotifyChannelResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

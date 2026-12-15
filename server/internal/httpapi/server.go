@@ -16,6 +16,7 @@ import (
 	"easybackup/internal/engine"
 	"easybackup/internal/events"
 	"easybackup/internal/httpx"
+	"easybackup/internal/notify"
 	"easybackup/internal/plan"
 	"easybackup/internal/repository"
 	"easybackup/internal/storage"
@@ -39,6 +40,7 @@ type Deps struct {
 	Storages *storage.Service
 	Repos    *repository.Service
 	Plans    *plan.Service
+	Notify   *notify.Service
 	Engine   *engine.Engine
 	Events   *events.Broker
 	Log      *slog.Logger
@@ -56,6 +58,7 @@ type Server struct {
 	storages    *storage.Service
 	repos       *repository.Service
 	plans       *plan.Service
+	notify      *notify.Service
 	engine      *engine.Engine
 	broker      *events.Broker
 	log         *slog.Logger
@@ -75,7 +78,7 @@ func NewServer(d Deps) *Server {
 	if err != nil {
 		loc, tz = time.UTC, "UTC"
 	}
-	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, repos: d.Repos, plans: d.Plans, engine: d.Engine, broker: d.Events, log: d.Log,
+	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, repos: d.Repos, plans: d.Plans, notify: d.Notify, engine: d.Engine, broker: d.Events, log: d.Log,
 		sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz, loc: loc}
 }
 

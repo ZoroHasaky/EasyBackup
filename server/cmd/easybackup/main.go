@@ -27,6 +27,7 @@ import (
 	"easybackup/internal/events"
 	"easybackup/internal/httpapi"
 	"easybackup/internal/logging"
+	"easybackup/internal/notify"
 	"easybackup/internal/plan"
 	"easybackup/internal/repository"
 	"easybackup/internal/restic"
@@ -132,6 +133,10 @@ func serve() error {
 	runner := &restic.Runner{Path: cfg.Restic}
 	storages := storage.NewService(database, box, sec, engines, runner, log)
 
+	// 通知在操作结束后发出，停止时先等操作结束（下面的 eng.Wait），再等通知发完（发送有超时，重试的等待随 ctx 结束）
+	notifier := notify.NewService(database, box, sec, log)
+	defer notifier.Wait()
+
 	broker := events.New()
 	// 全局并发上限在系统设置里改（docs/03 §5.2），默认 1
 	workers := 1
@@ -148,6 +153,7 @@ func serve() error {
 		_ = database.GetSetting(ctx, auth.SettingInstanceName, &name)
 		return name
 	}
+	notifier.InstanceName = instanceName
 	repos := repository.NewService(database, box, sec, storages, eng, broker, log)
 	repos.InstanceName = instanceName
 	repos.ResticVersion, repos.RcloneVersion = engineVersion(ctx, cfg.Restic, "version"), engineVersion(ctx, cfg.Rclone, "version")
@@ -179,7 +185,7 @@ func serve() error {
 	defer sched.Stop()
 
 	server := httpapi.NewServer(httpapi.Deps{
-		DB: database, Auth: authSvc, Storages: storages, Repos: repos, Plans: plans, Engine: eng, Events: broker, Log: log,
+		DB: database, Auth: authSvc, Storages: storages, Repos: repos, Plans: plans, Notify: notifier, Engine: eng, Events: broker, Log: log,
 		SourceRoot: cfg.SourceRoot, RestoreRoot: cfg.RestoreRoot, Timezone: os.Getenv("TZ"),
 	})
 	srv := &http.Server{

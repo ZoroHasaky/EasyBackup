@@ -32,6 +32,8 @@ tags:
     description: 快照（docs/03 §4.3、§4.4）
   - name: runs
     description: 运行记录（docs/03 §11）
+  - name: notify
+    description: 通知（docs/03 §10）
   - name: events
     description: |
       实时推送（SSE）。事件：run.updated（状态变化，data 是 Run）、run.progress（进度，每秒最多一次）、
@@ -983,6 +985,152 @@ paths:
                 $ref: "#/components/schemas/Snapshot"
         default:
           $ref: "#/components/responses/Error"
+  /notify/channels:
+    get:
+      tags: [notify]
+      operationId: listNotifyChannels
+      summary: 通知渠道列表
+      responses:
+        "200":
+          description: 全部渠道，按名称排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [notify]
+      operationId: createNotifyChannel
+      summary: 新建通知渠道
+      description: 字段不合法时返回 bad_request，details.field 是字段名。名称重复返回 409 channel_name_taken。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotifyChannelInput"
+      responses:
+        "201":
+          description: 新建的渠道
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+  /notify/channels/test:
+    post:
+      tags: [notify]
+      operationId: testNotifyChannelInput
+      summary: 用表单内容发送测试消息，不保存
+      description: 修改已有渠道时传 channelId，没有填的敏感字段用原值补上。最长 15 秒，不重试。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotifyChannelTestInput"
+      responses:
+        "200":
+          description: 发送结果。发送失败也是 200，ok 为 false，原因在 message 里
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /notify/channels/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [notify]
+      operationId: getNotifyChannel
+      summary: 渠道详情
+      responses:
+        "200":
+          description: 渠道
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [notify]
+      operationId: updateNotifyChannel
+      summary: 修改渠道
+      description: 类型不能改。敏感字段不传或传空串表示保持原值；headers 传了就整体替换。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotifyChannelInput"
+      responses:
+        "200":
+          description: 修改后的渠道
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [notify]
+      operationId: deleteNotifyChannel
+      summary: 删除渠道
+      description: 任务的通知设置和系统设置里引用它的条目随之失效。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /notify/channels/{id}/enabled:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [notify]
+      operationId: setNotifyChannelEnabled
+      summary: 启用或停用渠道
+      description: 停用的渠道不发通知，仍然可以发送测试。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: 修改后的渠道
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+  /notify/channels/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [notify]
+      operationId: testNotifyChannel
+      summary: 用已保存的渠道发送测试消息
+      responses:
+        "200":
+          description: 发送结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        default:
+          $ref: "#/components/responses/Error"
 components:
   parameters:
     SnapshotId:
@@ -1770,6 +1918,146 @@ components:
           type: boolean
           default: false
           description: 恢复后校验（restic restore --verify）
+    NotifyChannelType:
+      type: string
+      enum: [smtp, wecom, dingtalk, feishu, bark, telegram, ntfy, webhook]
+      description: smtp 是邮件；wecom、dingtalk、feishu、bark、telegram、ntfy 是 Webhook 的预设；webhook 是自定义（docs/03 §10.1）
+    NotifyConfig:
+      type: object
+      description: 不敏感的字段。只有对应类型用到的字段有值
+      properties:
+        host:
+          type: string
+          description: smtp 服务器，不带端口
+        port:
+          type: integer
+          description: smtp 端口。不填时按加密方式：ssl 465、starttls 587、none 25
+        security:
+          type: string
+          enum: [ssl, starttls, none]
+        username:
+          type: string
+        from:
+          type: string
+          description: 发件人，可以带显示名
+          examples: [EasyBackup <me@example.com>]
+        to:
+          type: array
+          items:
+            type: string
+          description: 收件人，1 到 20 个
+        server:
+          type: string
+          description: bark、telegram、ntfy 的服务器地址。不填时是 https://api.day.app、https://api.telegram.org、https://ntfy.sh
+        group:
+          type: string
+          description: bark 的通知分组，不填时是 EasyBackup
+        chatId:
+          type: string
+          description: telegram 的 Chat ID
+        method:
+          type: string
+          description: 自定义 Webhook 的方法，POST 或 PUT，默认 POST
+        contentType:
+          type: string
+          description: 自定义 Webhook 的 Content-Type，默认 application/json
+        bodyTemplate:
+          type: string
+          maxLength: 8192
+          description: |
+            自定义 Webhook 的请求体，Go text/template 语法。可用 .Title、.Text、.Event、.Level、.Instance、.Plan，
+            json 函数把值转成 JSON 字符串，例如 {"text": {{json .Text}}}。不填时用默认模板
+    NotifySecret:
+      type: object
+      description: 敏感的字段，只写不读。修改时不传或传空串表示保持原值
+      properties:
+        password:
+          type: string
+          maxLength: 1024
+          description: smtp 的密码或授权码
+        url:
+          type: string
+          maxLength: 2048
+          description: wecom、dingtalk、feishu、webhook 的地址（地址里带 key 或 access_token）
+        signSecret:
+          type: string
+          maxLength: 1024
+          description: 钉钉的加签密钥（SEC 开头）、飞书的签名密钥，可选
+        deviceKey:
+          type: string
+          maxLength: 256
+          description: bark 的设备 Key
+        botToken:
+          type: string
+          maxLength: 256
+          description: telegram 的 Bot Token
+        topic:
+          type: string
+          maxLength: 256
+          description: ntfy 的主题。在 ntfy.sh 上知道主题就能订阅，按密码对待
+        token:
+          type: string
+          maxLength: 1024
+          description: ntfy 的访问令牌，可选
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          description: 自定义 Webhook 的请求头
+    NotifyChannel:
+      type: object
+      required: [id, name, type, enabled, summary, config, secretSet, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          $ref: "#/components/schemas/NotifyChannelType"
+        enabled:
+          type: boolean
+        summary:
+          type: string
+          description: 列表里显示的概要：收件人，或服务器的主机名。地址里常带密钥，不直接显示
+        config:
+          $ref: "#/components/schemas/NotifyConfig"
+        secretSet:
+          type: array
+          items:
+            type: string
+          description: 已设置的敏感字段名，例如 [url, signSecret]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    NotifyChannelInput:
+      type: object
+      required: [name, type]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        type:
+          $ref: "#/components/schemas/NotifyChannelType"
+        enabled:
+          type: boolean
+          description: 不传时为 true
+        config:
+          $ref: "#/components/schemas/NotifyConfig"
+        secret:
+          $ref: "#/components/schemas/NotifySecret"
+    NotifyChannelTestInput:
+      allOf:
+        - $ref: "#/components/schemas/NotifyChannelInput"
+        - type: object
+          properties:
+            channelId:
+              type: string
+              format: uuid
+              description: 修改已有渠道时传，没有填的敏感字段用原值补上
     User:
       type: object
       required: [id, username]
