@@ -1,0 +1,20 @@
+# M4 验收用的邮件和 Webhook 接收端（docs/05 §7）。和 test/compose.yaml 一起用：
+#   Mailpit   SMTP eb-mail:1025（不加密、不认证），网页和接口 http://<fn>:18825
+#   回显服务  http://eb-echo:8080/hook，收到的请求在 http://<fn>:18826/requests
+# 回显服务的程序由 dev/m4/echo.go 交叉编译，deploy.sh 放到 <实例目录>/echo/echo。
+services:
+  eb-mail:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "${EB_MAIL_PORT:-18825}:8025"
+    restart: unless-stopped
+  eb-echo:
+    image: ${EASYBACKUP_IMAGE:-easybackup:local}
+    entrypoint: ["/echo/echo", "-addr", ":8080", "-out", "/echo/requests.jsonl"]
+    ports:
+      - "${EB_ECHO_PORT:-18826}:8080"
+    volumes:
+      - ${EB_ECHO_DIR:-./echo}:/echo
+    restart: unless-stopped
+  easybackup:
+    depends_on: [eb-mail, eb-echo]
