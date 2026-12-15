@@ -47,7 +47,8 @@ func toRepository(r *repository.Repo, storages map[string]*storage.Storage) Repo
 		out.ResticId = &r.ResticID
 	}
 	if r.LastCheckStatus != "" {
-		out.LastCheckStatus = &r.LastCheckStatus
+		st := RepositoryLastCheckStatus(r.LastCheckStatus)
+		out.LastCheckStatus = &st
 	}
 	if r.Stats != nil {
 		out.Stats = &RepositoryStats{TotalSize: r.Stats.TotalSize, TotalUncompressedSize: r.Stats.TotalUncompressedSize, SnapshotsCount: r.Stats.SnapshotsCount}
@@ -67,6 +68,31 @@ func (s *Server) storageIndex(ctx context.Context) (map[string]*storage.Storage,
 	return m, nil
 }
 
+// decorate 补上使用仓库的任务数和下一次清理、校验的时刻。
+func (s *Server) decorate(ctx context.Context, out []Repository) error {
+	rows, err := s.db.Queries().CountPlansByRepository(ctx)
+	if err != nil {
+		return err
+	}
+	n := map[string]int{}
+	for _, r := range rows {
+		n[r.RepositoryID] = int(r.N)
+	}
+	for i := range out {
+		id := out[i].Id.String()
+		c := n[id]
+		out[i].Plans = &c
+		prune, check := s.repos.NextMaintenance(id)
+		if !prune.IsZero() {
+			out[i].NextPruneAt = &prune
+		}
+		if !check.IsZero() {
+			out[i].NextCheckAt = &check
+		}
+	}
+	return nil
+}
+
 func (s *Server) ListRepositories(ctx context.Context, _ ListRepositoriesRequestObject) (ListRepositoriesResponseObject, error) {
 	list, err := s.repos.List(ctx)
 	if err != nil {
@@ -80,7 +106,7 @@ func (s *Server) ListRepositories(ctx context.Context, _ ListRepositoriesRequest
 	for i, r := range list {
 		out[i] = toRepository(r, idx)
 	}
-	return out, nil
+	return out, s.decorate(ctx, out)
 }
 
 func (s *Server) getRepository(ctx context.Context, id string) (Repository, error) {
@@ -92,7 +118,8 @@ func (s *Server) getRepository(ctx context.Context, id string) (Repository, erro
 	if err != nil {
 		return Repository{}, err
 	}
-	return toRepository(r, idx), nil
+	out := []Repository{toRepository(r, idx)}
+	return out[0], s.decorate(ctx, out)
 }
 
 func (s *Server) GetRepository(ctx context.Context, req GetRepositoryRequestObject) (GetRepositoryResponseObject, error) {
@@ -201,4 +228,80 @@ func (s *Server) GetRecoveryKit(ctx context.Context, req GetRecoveryKitRequestOb
 	s.log.Info("recovery kit exported", "repository", req.Id.String(), "ip", httpx.ClientIP(ctx))
 	cd := fmt.Sprintf("attachment; filename=%q", filename)
 	return GetRecoveryKit200TextResponse{Body: text, Headers: GetRecoveryKit200ResponseHeaders{ContentDisposition: &cd}}, nil
+}
+
+func (s *Server) queuedRun(ctx context.Context, runID string) (Run, error) {
+	rec, err := s.engine.Get(ctx, runID)
+	if err != nil {
+		return Run{}, err
+	}
+	return toRun(rec), nil
+}
+
+func (s *Server) PruneRepository(ctx context.Context, req PruneRepositoryRequestObject) (PruneRepositoryResponseObject, error) {
+	id, err := s.repos.StartPrune(ctx, req.Id.String(), engine.TriggerManual)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.queuedRun(ctx, id)
+	return PruneRepository202JSONResponse(r), err
+}
+
+func (s *Server) CheckRepository(ctx context.Context, req CheckRepositoryRequestObject) (CheckRepositoryResponseObject, error) {
+	id, err := s.repos.StartCheck(ctx, req.Id.String(), engine.TriggerManual)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.queuedRun(ctx, id)
+	return CheckRepository202JSONResponse(r), err
+}
+
+func (s *Server) UnlockRepository(ctx context.Context, req UnlockRepositoryRequestObject) (UnlockRepositoryResponseObject, error) {
+	if err := s.repos.Unlock(ctx, req.Id.String()); err != nil {
+		return nil, err
+	}
+	return UnlockRepository204Response{}, nil
+}
+
+// planName 返回快照所属任务的名称，恢复到新目录时用作目录名的开头。
+func (s *Server) planName(ctx context.Context, repoID, sid string) (string, string) {
+	list, err := s.repos.RepositorySnapshots(ctx, repoID)
+	if err != nil {
+		return "", ""
+	}
+	for _, sn := range list {
+		if sn.ID == sid && sn.PlanID != "" {
+			if p, err := s.plans.Get(ctx, sn.PlanID); err == nil {
+				return p.ID, p.Name
+			}
+			return sn.PlanID, ""
+		}
+	}
+	return "", ""
+}
+
+func (s *Server) PrepareRestore(ctx context.Context, req PrepareRestoreRequestObject) (PrepareRestoreResponseObject, error) {
+	_, name := s.planName(ctx, req.Id.String(), req.Sid)
+	p, err := s.repos.PrepareRestore(ctx, req.Id.String(), req.Sid, name)
+	if err != nil {
+		return nil, err
+	}
+	return PrepareRestore200JSONResponse{
+		Snapshot: toSnapshot(p.Snapshot), TotalSize: p.TotalSize, NewTarget: p.NewTarget, RestoreFree: p.RestoreFree,
+		SourcesWritable: p.SourcesWritable, SourceFree: p.SourceFree,
+	}, nil
+}
+
+func (s *Server) RestoreSnapshot(ctx context.Context, req RestoreSnapshotRequestObject) (RestoreSnapshotResponseObject, error) {
+	planID, name := s.planName(ctx, req.Id.String(), req.Sid)
+	id, err := s.repos.StartRestore(ctx, repository.RestoreRequest{
+		RepositoryID: req.Id.String(), SnapshotID: req.Sid, PlanID: planID, PlanName: name,
+		Target: string(req.Body.Target), Verify: deref(req.Body.Verify),
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.log.Info("restore queued", "repository", req.Id.String(), "snapshot", req.Sid, "target", req.Body.Target, "ip", httpx.ClientIP(ctx))
+	r, err := s.queuedRun(ctx, id)
+	return RestoreSnapshot202JSONResponse(r), err
 }

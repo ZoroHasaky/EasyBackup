@@ -536,24 +536,30 @@ func (s *Service) backup(ctx context.Context, run *engine.Run, planID, repoID st
 	run.Logf("repository %s (%s), sources %s", c.Repo.Name, c.Session.URL, strings.Join(paths, ", "))
 
 	sum := &Summary{}
-	backup, err := c.Session.Repo.Backup(ctx, restic.BackupRequest{
-		Host: s.InstanceName(ctx), Tags: []string{restic.PlanTag(p.ID)}, Paths: paths, Excludes: p.Excludes,
-		ExcludeCaches: p.Options.ExcludeCaches, OneFileSystem: p.Options.OneFileSystem, IgnoreInode: p.Options.IgnoreInode,
-		Progress: func(st restic.BackupStatus) {
-			run.Progress(map[string]any{
-				"planId": p.ID, "repositoryId": repoID, "percent": st.PercentDone, "filesDone": st.FilesDone, "totalFiles": st.TotalFiles,
-				"bytesDone": st.BytesDone, "totalBytes": st.TotalBytes, "errors": st.ErrorCount, "secondsElapsed": st.SecondsElapsed,
-				"secondsRemaining": st.SecondsRemaining, "currentFiles": st.CurrentFiles,
-			})
-		},
-		FileError: func(fe restic.FileError) {
-			sum.FileErrors++
-			line := fmt.Sprintf("%s: %s", fe.Item, fe.Error.Message)
-			run.Logf("warning: %s", line)
-			if len(sum.Errors) < maxFileErrors {
-				sum.Errors = append(sum.Errors, line)
-			}
-		},
+	var backup *restic.BackupSummary
+	// 加锁失败（上次被强制结束后留下的锁）时先清除过期的锁再试一次（docs/03 §1.3）
+	err = c.Session.Repo.RetryLocked(ctx, run.Logf, func() error {
+		var err error
+		backup, err = c.Session.Repo.Backup(ctx, restic.BackupRequest{
+			Host: s.InstanceName(ctx), Tags: []string{restic.PlanTag(p.ID)}, Paths: paths, Excludes: p.Excludes,
+			ExcludeCaches: p.Options.ExcludeCaches, OneFileSystem: p.Options.OneFileSystem, IgnoreInode: p.Options.IgnoreInode,
+			Progress: func(st restic.BackupStatus) {
+				run.Progress(map[string]any{
+					"planId": p.ID, "repositoryId": repoID, "percent": st.PercentDone, "filesDone": st.FilesDone, "totalFiles": st.TotalFiles,
+					"bytesDone": st.BytesDone, "totalBytes": st.TotalBytes, "errors": st.ErrorCount, "secondsElapsed": st.SecondsElapsed,
+					"secondsRemaining": st.SecondsRemaining, "currentFiles": st.CurrentFiles,
+				})
+			},
+			FileError: func(fe restic.FileError) {
+				sum.FileErrors++
+				line := fmt.Sprintf("%s: %s", fe.Item, fe.Error.Message)
+				run.Logf("warning: %s", line)
+				if len(sum.Errors) < maxFileErrors {
+					sum.Errors = append(sum.Errors, line)
+				}
+			},
+		})
+		return err
 	})
 	sum.Backup = backup
 	status := engine.StatusSuccess
@@ -575,7 +581,12 @@ func (s *Service) backup(ctx context.Context, run *engine.Run, planID, repoID st
 
 	// 保留策略：forget 失败不改变快照已经生成这个事实，记为有警告（docs/03 §4.2）
 	if keep := p.Retention.restic(); !keep.Empty() && ctx.Err() == nil {
-		removed, ferr := c.Session.Repo.ForgetPlan(ctx, p.ID, keep)
+		var removed []restic.Snapshot
+		ferr := c.Session.Repo.RetryLocked(ctx, run.Logf, func() error {
+			var err error
+			removed, err = c.Session.Repo.ForgetPlan(ctx, p.ID, keep)
+			return err
+		})
 		if ferr != nil {
 			status = engine.StatusWarning
 			sum.ForgetError = s.repos.Redact(ferr.Error())

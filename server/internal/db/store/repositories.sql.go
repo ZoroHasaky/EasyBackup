@@ -178,6 +178,21 @@ func (q *Queries) UpdateRepository(ctx context.Context, arg UpdateRepositoryPara
 	return err
 }
 
+const updateRepositoryCheck = `-- name: UpdateRepositoryCheck :exec
+UPDATE repositories SET last_check_at = ?, last_check_status = ? WHERE id = ?
+`
+
+type UpdateRepositoryCheckParams struct {
+	LastCheckAt     sql.NullInt64
+	LastCheckStatus string
+	ID              string
+}
+
+func (q *Queries) UpdateRepositoryCheck(ctx context.Context, arg UpdateRepositoryCheckParams) error {
+	_, err := q.db.ExecContext(ctx, updateRepositoryCheck, arg.LastCheckAt, arg.LastCheckStatus, arg.ID)
+	return err
+}
+
 const updateRepositoryStats = `-- name: UpdateRepositoryStats :exec
 UPDATE repositories SET stats_json = ?, stats_at = ? WHERE id = ?
 `

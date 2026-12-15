@@ -640,6 +640,52 @@ func (e *Engine) List(ctx context.Context, f Filter) ([]*Record, error) {
 	return out, nil
 }
 
+// SettingLogRetentionDays 是 settings 表里运行日志保留天数的键，默认 DefaultLogRetentionDays（docs/03 §11）。
+const SettingLogRetentionDays = "run.logRetentionDays"
+
+const DefaultLogRetentionDays = 30
+
+// Cleanup 删除结束时间早于 days 天前的运行记录和它们的日志文件（docs/03 §11），返回删除的条数。
+func (e *Engine) Cleanup(ctx context.Context, days int) (int, error) {
+	if days <= 0 {
+		days = DefaultLogRetentionDays
+	}
+	before := e.now().Add(-time.Duration(days) * 24 * time.Hour).UnixMilli()
+	rows, err := e.db.Queries().ListOldRuns(ctx, sql.NullInt64{Int64: before, Valid: true})
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range rows {
+		if r.LogFile != "" {
+			if err := os.Remove(filepath.Join(e.logDir, filepath.Base(r.LogFile))); err != nil && !errors.Is(err, os.ErrNotExist) {
+				e.log.Warn("remove run log", "file", r.LogFile, "err", err)
+			}
+		}
+		if err := e.db.Queries().DeleteRun(ctx, r.ID); err != nil {
+			return 0, err
+		}
+	}
+	return len(rows), nil
+}
+
+// RunCleanup 每天清理一次过期的运行记录，直到 ctx 结束。days 每次调用时读取，系统设置改了立即生效。
+func (e *Engine) RunCleanup(ctx context.Context, days func(context.Context) int) {
+	t := time.NewTicker(24 * time.Hour)
+	defer t.Stop()
+	for {
+		if n, err := e.Cleanup(ctx, days(ctx)); err != nil {
+			e.log.Warn("clean up old runs", "err", err)
+		} else if n > 0 {
+			e.log.Info("old runs and their logs removed", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 // LogPath 返回运行日志文件的路径。文件名固定是运行 ID，id 已由调用方确认是合法的 UUID。
 func (e *Engine) LogPath(id string) string {
 	return filepath.Join(e.logDir, filepath.Base(strings.TrimSpace(id))+".log")

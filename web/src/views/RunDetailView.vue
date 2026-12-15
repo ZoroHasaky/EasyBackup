@@ -156,6 +156,12 @@ interface BackupSummary {
   errors?: string[]
   removed?: number
   forgetError?: string
+  restore?: { files_restored: number; files_skipped: number; bytes_restored: number; total_bytes: number }
+  target?: string
+  prune?: { bytes: { remove_total: number; remaining: number } }
+  check?: { num_errors: number }
+  sizeBefore?: number
+  sizeAfter?: number
 }
 const summary = computed(() => (run.value?.summary ?? {}) as BackupSummary)
 const percent = computed(() => Math.floor((prog.value?.percent ?? 0) * 100))
@@ -233,7 +239,7 @@ const title = computed(() => {
 
         <!-- 进度 -->
         <section
-          v-if="run.status === 'running' && run.kind === 'backup'"
+          v-if="run.status === 'running' && (run.kind === 'backup' || run.kind === 'restore')"
           class="eb-card block"
           data-test="progress"
         >
@@ -306,6 +312,69 @@ const title = computed(() => {
           <NAlert v-if="summary.forgetError" type="warning" :show-icon="false">{{
             t('runs.forgetError', { message: summary.forgetError })
           }}</NAlert>
+        </section>
+
+        <!-- 恢复、清理、校验的汇总 -->
+        <section
+          v-if="run.kind === 'restore' && summary.target"
+          class="eb-card block"
+          data-test="restore-stats"
+        >
+          <h2 class="card-title">{{ t('runs.stats') }}</h2>
+          <div class="stats">
+            <div class="wide">
+              <span class="eb-muted">{{ t('runs.restoreTarget') }}</span><b class="eb-mono path">{{
+                summary.target
+              }}</b>
+            </div>
+            <template v-if="summary.restore">
+              <div>
+                <span class="eb-muted">{{ t('runs.restoredFiles') }}</span><b class="eb-mono">{{
+                  summary.restore.files_restored
+                }}</b>
+              </div>
+              <div>
+                <span class="eb-muted">{{ t('runs.skippedFiles') }}</span><b class="eb-mono">{{
+                  summary.restore.files_skipped
+                }}</b>
+              </div>
+              <div>
+                <span class="eb-muted">{{ t('runs.restoredBytes') }}</span><b class="eb-mono">{{
+                  formatBytes(summary.restore.bytes_restored)
+                }}</b>
+              </div>
+            </template>
+          </div>
+        </section>
+        <section v-if="run.kind === 'prune' && summary.prune" class="eb-card block" data-test="prune-stats">
+          <h2 class="card-title">{{ t('runs.stats') }}</h2>
+          <div class="stats">
+            <div>
+              <span class="eb-muted">{{ t('runs.reclaimed') }}</span><b class="eb-mono">{{
+                formatBytes(summary.prune.bytes.remove_total)
+              }}</b>
+            </div>
+            <div v-if="summary.sizeBefore">
+              <span class="eb-muted">{{ t('runs.sizeBefore') }}</span><b class="eb-mono">{{
+                formatBytes(summary.sizeBefore)
+              }}</b>
+            </div>
+            <div v-if="summary.sizeAfter">
+              <span class="eb-muted">{{ t('runs.sizeAfter') }}</span><b class="eb-mono">{{
+                formatBytes(summary.sizeAfter)
+              }}</b>
+            </div>
+          </div>
+        </section>
+        <section v-if="run.kind === 'check' && summary.check" class="eb-card block" data-test="check-stats">
+          <h2 class="card-title">{{ t('runs.stats') }}</h2>
+          <div class="stats">
+            <div>
+              <span class="eb-muted">{{ t('runs.checkErrors') }}</span><b class="eb-mono">{{
+                summary.check.num_errors
+              }}</b>
+            </div>
+          </div>
         </section>
 
         <!-- 同一次运行的其他目标 -->
@@ -419,6 +488,13 @@ const title = computed(() => {
   flex-direction: column;
   gap: 2px;
   font-size: 12px;
+}
+.stats .wide {
+  grid-column: 1 / -1;
+}
+.stats .path {
+  font-size: 14px;
+  word-break: break-all;
 }
 .stats b {
   font-size: 18px;

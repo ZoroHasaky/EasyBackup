@@ -28,3 +28,10 @@ WHERE (sqlc.arg(kind) = '' OR kind = sqlc.arg(kind))
   AND (sqlc.arg(before) = 0 OR queued_at < sqlc.arg(before))
 ORDER BY queued_at DESC
 LIMIT sqlc.arg(lim);
+
+-- Run logs and records older than the retention period (docs/03 11).
+-- name: ListOldRuns :many
+SELECT id, log_file FROM runs WHERE finished_at IS NOT NULL AND finished_at < ? AND status NOT IN ('queued', 'running');
+
+-- name: DeleteRun :exec
+DELETE FROM runs WHERE id = ?;

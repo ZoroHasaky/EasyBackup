@@ -45,7 +45,12 @@ export function createAppRouter(): Router {
             component: () => import('./views/RepositoriesView.vue'),
             meta: { manage: true },
           },
-          { path: 'repositories/:id', name: 'repository', component: placeholder, meta: { manage: true } },
+          {
+            path: 'repositories/:id',
+            name: 'repository',
+            component: () => import('./views/RepositoryDetailView.vue'),
+            meta: { manage: true },
+          },
           {
             path: 'storages',
             name: 'storages',

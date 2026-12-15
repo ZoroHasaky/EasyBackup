@@ -41,6 +41,9 @@ func ListDirs(root string) ([]Dir, error) {
 	return dirs, nil
 }
 
+// ReadOnly 判断目录所在的文件系统是否只读挂载。Linux 以外一律返回 false。
+func ReadOnly(path string) bool { return readOnly(path) }
+
 // Writable 尝试在 dir 中创建再删除一个临时文件。
 func Writable(dir string) bool {
 	f, err := os.CreateTemp(dir, ".easybackup-write-check-")

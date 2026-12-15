@@ -45,6 +45,9 @@ type Options struct {
 	RcloneProgram string
 }
 
+// Args 返回加在每条命令上的全局参数（测试里直接启动 restic 时用）。
+func (o Options) Args() []string { return o.args() }
+
 // args 生成全局参数。选项名已用 restic 0.20.0 的 `restic options` 核对（docs/03 §1.5 “M1 核对”）。
 func (o Options) args() []string {
 	var a []string
@@ -424,4 +427,22 @@ func (r *Repo) Prune(ctx context.Context) (*PruneSummary, error) {
 // Unlock 清除过期的锁，不清除还在使用的锁。
 func (r *Repo) Unlock(ctx context.Context) error {
 	return r.run(ctx, []string{"unlock"}, nil)
+}
+
+// RetryLocked 执行 f；restic 加锁失败（退出码 11）时先执行一次 unlock（只清除过期的锁），再重试一次（docs/03 §1.3）。
+// 还在使用的锁 unlock 不会清除，重试照样失败，返回第二次的错误。logf 写运行日志，可以为空。
+func (r *Repo) RetryLocked(ctx context.Context, logf func(format string, args ...any), f func() error) error {
+	err := f()
+	if ExitCode(err) != ExitLockFailed || ctx.Err() != nil {
+		return err
+	}
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	logf("the repository is locked; removing stale locks and retrying once")
+	if uerr := r.Unlock(ctx); uerr != nil {
+		logf("unlock failed: %v", uerr)
+		return err
+	}
+	return f()
 }

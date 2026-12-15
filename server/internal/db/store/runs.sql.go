@@ -43,6 +43,15 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) error {
 	return err
 }
 
+const deleteRun = `-- name: DeleteRun :exec
+DELETE FROM runs WHERE id = ?
+`
+
+func (q *Queries) DeleteRun(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteRun, id)
+	return err
+}
+
 const finishRun = `-- name: FinishRun :exec
 UPDATE runs SET status = ?, finished_at = ?, snapshot_id = ?, summary_json = ?, error = ? WHERE id = ?
 `
@@ -111,6 +120,39 @@ func (q *Queries) InterruptLeftoverRuns(ctx context.Context, arg InterruptLeftov
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const listOldRuns = `-- name: ListOldRuns :many
+SELECT id, log_file FROM runs WHERE finished_at IS NOT NULL AND finished_at < ? AND status NOT IN ('queued', 'running')
+`
+
+type ListOldRunsRow struct {
+	ID      string
+	LogFile string
+}
+
+// Run logs and records older than the retention period (docs/03 11).
+func (q *Queries) ListOldRuns(ctx context.Context, finishedAt sql.NullInt64) ([]ListOldRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOldRuns, finishedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOldRunsRow{}
+	for rows.Next() {
+		var i ListOldRunsRow
+		if err := rows.Scan(&i.ID, &i.LogFile); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listRuns = `-- name: ListRuns :many

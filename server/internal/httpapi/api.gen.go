@@ -52,6 +52,24 @@ func (e GroupStatus) Valid() bool {
 	}
 }
 
+// Defines values for RepositoryLastCheckStatus.
+const (
+	RepositoryLastCheckStatusFailed RepositoryLastCheckStatus = "failed"
+	RepositoryLastCheckStatusOk     RepositoryLastCheckStatus = "ok"
+)
+
+// Valid indicates whether the value is a known member of the RepositoryLastCheckStatus enum.
+func (e RepositoryLastCheckStatus) Valid() bool {
+	switch e {
+	case RepositoryLastCheckStatusFailed:
+		return true
+	case RepositoryLastCheckStatusOk:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RepositoryProbeState.
 const (
 	RepositoryProbeStateEmpty         RepositoryProbeState = "empty"
@@ -70,6 +88,24 @@ func (e RepositoryProbeState) Valid() bool {
 	case RepositoryProbeStateExisting:
 		return true
 	case RepositoryProbeStateWrongPassword:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RestoreInputTarget.
+const (
+	New      RestoreInputTarget = "new"
+	Original RestoreInputTarget = "original"
+)
+
+// Valid indicates whether the value is a known member of the RestoreInputTarget enum.
+func (e RestoreInputTarget) Valid() bool {
+	switch e {
+	case New:
+		return true
+	case Original:
 		return true
 	default:
 		return false
@@ -449,16 +485,21 @@ type Repository struct {
 	Id               openapi_types.UUID `json:"id"`
 
 	// KitDownloadedAt 最近一次下载恢复凭据的时间；没有下载过时界面上提示
-	KitDownloadedAt *time.Time `json:"kitDownloadedAt,omitempty"`
-	LastCheckAt     *time.Time `json:"lastCheckAt,omitempty"`
-	LastCheckStatus *string    `json:"lastCheckStatus,omitempty"`
-	Name            string     `json:"name"`
+	KitDownloadedAt *time.Time                 `json:"kitDownloadedAt,omitempty"`
+	LastCheckAt     *time.Time                 `json:"lastCheckAt,omitempty"`
+	LastCheckStatus *RepositoryLastCheckStatus `json:"lastCheckStatus,omitempty"`
+	Name            string                     `json:"name"`
+	NextCheckAt     *time.Time                 `json:"nextCheckAt,omitempty"`
+	NextPruneAt     *time.Time                 `json:"nextPruneAt,omitempty"`
 
 	// Options 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值
 	Options RepositoryOptions `json:"options"`
 
 	// Path 存储的基础路径下的仓库路径
-	Path        string             `json:"path"`
+	Path string `json:"path"`
+
+	// Plans 使用这个仓库的备份任务数
+	Plans       *int               `json:"plans,omitempty"`
 	PruneCron   string             `json:"pruneCron"`
 	ResticId    *string            `json:"resticId,omitempty"`
 	Stats       *RepositoryStats   `json:"stats,omitempty"`
@@ -473,6 +514,9 @@ type Repository struct {
 	// Url restic 的仓库地址，例如 s3:https://.../bucket/path 或 rclone:eb:path
 	Url string `json:"url"`
 }
+
+// RepositoryLastCheckStatus defines model for Repository.LastCheckStatus.
+type RepositoryLastCheckStatus string
 
 // RepositoryCreateInput defines model for RepositoryCreateInput.
 type RepositoryCreateInput struct {
@@ -543,6 +587,34 @@ type RepositoryUpdateInput struct {
 	// Options 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值
 	Options   RepositoryOptions `json:"options"`
 	PruneCron string            `json:"pruneCron"`
+}
+
+// RestoreInput defines model for RestoreInput.
+type RestoreInput struct {
+	Target RestoreInputTarget `json:"target"`
+
+	// Verify 恢复后校验（restic restore --verify）
+	Verify *bool `json:"verify,omitempty"`
+}
+
+// RestoreInputTarget defines model for RestoreInput.Target.
+type RestoreInputTarget string
+
+// RestorePlan defines model for RestorePlan.
+type RestorePlan struct {
+	// NewTarget 恢复到新目录时的路径
+	NewTarget string `json:"newTarget"`
+
+	// RestoreFree /restore 所在卷的可用空间，读不到时是 -1
+	RestoreFree int64    `json:"restoreFree"`
+	Snapshot    Snapshot `json:"snapshot"`
+	SourceFree  int64    `json:"sourceFree"`
+
+	// SourcesWritable 快照里的源目录现在是否可写。只读挂载时不能恢复到原位置
+	SourcesWritable bool `json:"sourcesWritable"`
+
+	// TotalSize 快照里文件的总大小；restic 0.17 之前生成的快照没有汇总，是 0
+	TotalSize int64 `json:"totalSize"`
 }
 
 // Retention 保留策略（docs/03 §4.3）。0 或不填表示这一项不保留；全部为 0 表示不清理
@@ -906,6 +978,9 @@ type UpdateRepositoryJSONRequestBody = RepositoryUpdateInput
 // GetRecoveryKitJSONRequestBody defines body for GetRecoveryKit for application/json ContentType.
 type GetRecoveryKitJSONRequestBody GetRecoveryKitJSONBody
 
+// RestoreSnapshotJSONRequestBody defines body for RestoreSnapshot for application/json ContentType.
+type RestoreSnapshotJSONRequestBody = RestoreInput
+
 // SetupJSONRequestBody defines body for Setup for application/json ContentType.
 type SetupJSONRequestBody = SetupInput
 
@@ -986,6 +1061,12 @@ type ServerInterface interface {
 	// UpdateRepository 修改仓库的名称、选项和维护计划
 	// (PUT /repositories/{id})
 	UpdateRepository(w http.ResponseWriter, r *http.Request, id Id)
+	// CheckRepository 校验
+	// (POST /repositories/{id}/check)
+	CheckRepository(w http.ResponseWriter, r *http.Request, id Id)
+	// PruneRepository 清理
+	// (POST /repositories/{id}/prune)
+	PruneRepository(w http.ResponseWriter, r *http.Request, id Id)
 	// GetRecoveryKit 下载恢复凭据
 	// (POST /repositories/{id}/recovery-kit)
 	GetRecoveryKit(w http.ResponseWriter, r *http.Request, id Id)
@@ -1004,9 +1085,18 @@ type ServerInterface interface {
 	// PinSnapshot 锁定快照，不被保留策略清理
 	// (POST /repositories/{id}/snapshots/{sid}/pin)
 	PinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId)
+	// PrepareRestore 恢复前的信息
+	// (GET /repositories/{id}/snapshots/{sid}/restore)
+	PrepareRestore(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId)
+	// RestoreSnapshot 恢复
+	// (POST /repositories/{id}/snapshots/{sid}/restore)
+	RestoreSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId)
 	// UnpinSnapshot 取消锁定
 	// (POST /repositories/{id}/snapshots/{sid}/unpin)
 	UnpinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId)
+	// UnlockRepository 解锁
+	// (POST /repositories/{id}/unlock)
+	UnlockRepository(w http.ResponseWriter, r *http.Request, id Id)
 	// ListRuns 运行记录
 	// (GET /runs)
 	ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams)
@@ -1186,6 +1276,18 @@ func (_ Unimplemented) UpdateRepository(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// CheckRepository 校验
+// (POST /repositories/{id}/check)
+func (_ Unimplemented) CheckRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PruneRepository 清理
+// (POST /repositories/{id}/prune)
+func (_ Unimplemented) PruneRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetRecoveryKit 下载恢复凭据
 // (POST /repositories/{id}/recovery-kit)
 func (_ Unimplemented) GetRecoveryKit(w http.ResponseWriter, r *http.Request, id Id) {
@@ -1222,9 +1324,27 @@ func (_ Unimplemented) PinSnapshot(w http.ResponseWriter, r *http.Request, id Id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// PrepareRestore 恢复前的信息
+// (GET /repositories/{id}/snapshots/{sid}/restore)
+func (_ Unimplemented) PrepareRestore(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreSnapshot 恢复
+// (POST /repositories/{id}/snapshots/{sid}/restore)
+func (_ Unimplemented) RestoreSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // UnpinSnapshot 取消锁定
 // (POST /repositories/{id}/snapshots/{sid}/unpin)
 func (_ Unimplemented) UnpinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UnlockRepository 解锁
+// (POST /repositories/{id}/unlock)
+func (_ Unimplemented) UnlockRepository(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1779,6 +1899,58 @@ func (siw *ServerInterfaceWrapper) UpdateRepository(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// CheckRepository operation middleware
+func (siw *ServerInterfaceWrapper) CheckRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckRepository(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PruneRepository operation middleware
+func (siw *ServerInterfaceWrapper) PruneRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PruneRepository(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRecoveryKit operation middleware
 func (siw *ServerInterfaceWrapper) GetRecoveryKit(w http.ResponseWriter, r *http.Request) {
 
@@ -1953,6 +2125,76 @@ func (siw *ServerInterfaceWrapper) PinSnapshot(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// PrepareRestore operation middleware
+func (siw *ServerInterfaceWrapper) PrepareRestore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sid" -------------
+	var sid SnapshotId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sid", chi.URLParam(r, "sid"), &sid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PrepareRestore(w, r, id, sid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreSnapshot operation middleware
+func (siw *ServerInterfaceWrapper) RestoreSnapshot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sid" -------------
+	var sid SnapshotId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sid", chi.URLParam(r, "sid"), &sid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreSnapshot(w, r, id, sid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UnpinSnapshot operation middleware
 func (siw *ServerInterfaceWrapper) UnpinSnapshot(w http.ResponseWriter, r *http.Request) {
 
@@ -1979,6 +2221,32 @@ func (siw *ServerInterfaceWrapper) UnpinSnapshot(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UnpinSnapshot(w, r, id, sid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnlockRepository operation middleware
+func (siw *ServerInterfaceWrapper) UnlockRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnlockRepository(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2625,6 +2893,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/repositories/{id}/refresh", wrapper.RefreshRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/{id}/prune", wrapper.PruneRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/{id}/check", wrapper.CheckRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/{id}/unlock", wrapper.UnlockRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/repositories/{id}/snapshots/{sid}/restore", wrapper.PrepareRestore)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/{id}/snapshots/{sid}/restore", wrapper.RestoreSnapshot)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/repositories/{id}/recovery-kit", wrapper.GetRecoveryKit)
@@ -3469,6 +3752,84 @@ func (response UpdateRepositorydefaultJSONResponse) VisitUpdateRepositoryRespons
 	return err
 }
 
+type CheckRepositoryRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type CheckRepositoryResponseObject interface {
+	VisitCheckRepositoryResponse(w http.ResponseWriter) error
+}
+
+type CheckRepository202JSONResponse Run
+
+func (response CheckRepository202JSONResponse) VisitCheckRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CheckRepositorydefaultJSONResponse) VisitCheckRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneRepositoryRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type PruneRepositoryResponseObject interface {
+	VisitPruneRepositoryResponse(w http.ResponseWriter) error
+}
+
+type PruneRepository202JSONResponse Run
+
+func (response PruneRepository202JSONResponse) VisitPruneRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PruneRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response PruneRepositorydefaultJSONResponse) VisitPruneRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetRecoveryKitRequestObject struct {
 	Id   Id `json:"id"`
 	Body *GetRecoveryKitJSONRequestBody
@@ -3707,6 +4068,87 @@ func (response PinSnapshotdefaultJSONResponse) VisitPinSnapshotResponse(w http.R
 	return err
 }
 
+type PrepareRestoreRequestObject struct {
+	Id  Id         `json:"id"`
+	Sid SnapshotId `json:"sid"`
+}
+
+type PrepareRestoreResponseObject interface {
+	VisitPrepareRestoreResponse(w http.ResponseWriter) error
+}
+
+type PrepareRestore200JSONResponse RestorePlan
+
+func (response PrepareRestore200JSONResponse) VisitPrepareRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PrepareRestoredefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response PrepareRestoredefaultJSONResponse) VisitPrepareRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreSnapshotRequestObject struct {
+	Id   Id         `json:"id"`
+	Sid  SnapshotId `json:"sid"`
+	Body *RestoreSnapshotJSONRequestBody
+}
+
+type RestoreSnapshotResponseObject interface {
+	VisitRestoreSnapshotResponse(w http.ResponseWriter) error
+}
+
+type RestoreSnapshot202JSONResponse Run
+
+func (response RestoreSnapshot202JSONResponse) VisitRestoreSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreSnapshotdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RestoreSnapshotdefaultJSONResponse) VisitRestoreSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UnpinSnapshotRequestObject struct {
 	Id  Id         `json:"id"`
 	Sid SnapshotId `json:"sid"`
@@ -3736,6 +4178,39 @@ type UnpinSnapshotdefaultJSONResponse struct {
 }
 
 func (response UnpinSnapshotdefaultJSONResponse) VisitUnpinSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnlockRepositoryRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type UnlockRepositoryResponseObject interface {
+	VisitUnlockRepositoryResponse(w http.ResponseWriter) error
+}
+
+type UnlockRepository204Response struct {
+}
+
+func (response UnlockRepository204Response) VisitUnlockRepositoryResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UnlockRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response UnlockRepositorydefaultJSONResponse) VisitUnlockRepositoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -4430,6 +4905,12 @@ type StrictServerInterface interface {
 	// UpdateRepository 修改仓库的名称、选项和维护计划
 	// (PUT /repositories/{id})
 	UpdateRepository(ctx context.Context, request UpdateRepositoryRequestObject) (UpdateRepositoryResponseObject, error)
+	// CheckRepository 校验
+	// (POST /repositories/{id}/check)
+	CheckRepository(ctx context.Context, request CheckRepositoryRequestObject) (CheckRepositoryResponseObject, error)
+	// PruneRepository 清理
+	// (POST /repositories/{id}/prune)
+	PruneRepository(ctx context.Context, request PruneRepositoryRequestObject) (PruneRepositoryResponseObject, error)
 	// GetRecoveryKit 下载恢复凭据
 	// (POST /repositories/{id}/recovery-kit)
 	GetRecoveryKit(ctx context.Context, request GetRecoveryKitRequestObject) (GetRecoveryKitResponseObject, error)
@@ -4448,9 +4929,18 @@ type StrictServerInterface interface {
 	// PinSnapshot 锁定快照，不被保留策略清理
 	// (POST /repositories/{id}/snapshots/{sid}/pin)
 	PinSnapshot(ctx context.Context, request PinSnapshotRequestObject) (PinSnapshotResponseObject, error)
+	// PrepareRestore 恢复前的信息
+	// (GET /repositories/{id}/snapshots/{sid}/restore)
+	PrepareRestore(ctx context.Context, request PrepareRestoreRequestObject) (PrepareRestoreResponseObject, error)
+	// RestoreSnapshot 恢复
+	// (POST /repositories/{id}/snapshots/{sid}/restore)
+	RestoreSnapshot(ctx context.Context, request RestoreSnapshotRequestObject) (RestoreSnapshotResponseObject, error)
 	// UnpinSnapshot 取消锁定
 	// (POST /repositories/{id}/snapshots/{sid}/unpin)
 	UnpinSnapshot(ctx context.Context, request UnpinSnapshotRequestObject) (UnpinSnapshotResponseObject, error)
+	// UnlockRepository 解锁
+	// (POST /repositories/{id}/unlock)
+	UnlockRepository(ctx context.Context, request UnlockRepositoryRequestObject) (UnlockRepositoryResponseObject, error)
 	// ListRuns 运行记录
 	// (GET /runs)
 	ListRuns(ctx context.Context, request ListRunsRequestObject) (ListRunsResponseObject, error)
@@ -5125,6 +5615,58 @@ func (sh *strictHandler) UpdateRepository(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// CheckRepository operation middleware
+func (sh *strictHandler) CheckRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CheckRepositoryRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckRepository(ctx, request.(CheckRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckRepositoryResponseObject); ok {
+		if err := validResponse.VisitCheckRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PruneRepository operation middleware
+func (sh *strictHandler) PruneRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PruneRepositoryRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PruneRepository(ctx, request.(PruneRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PruneRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PruneRepositoryResponseObject); ok {
+		if err := validResponse.VisitPruneRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetRecoveryKit operation middleware
 func (sh *strictHandler) GetRecoveryKit(w http.ResponseWriter, r *http.Request, id Id) {
 	var request GetRecoveryKitRequestObject
@@ -5290,6 +5832,67 @@ func (sh *strictHandler) PinSnapshot(w http.ResponseWriter, r *http.Request, id 
 	}
 }
 
+// PrepareRestore operation middleware
+func (sh *strictHandler) PrepareRestore(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	var request PrepareRestoreRequestObject
+
+	request.Id = id
+	request.Sid = sid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PrepareRestore(ctx, request.(PrepareRestoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PrepareRestore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PrepareRestoreResponseObject); ok {
+		if err := validResponse.VisitPrepareRestoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestoreSnapshot operation middleware
+func (sh *strictHandler) RestoreSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	var request RestoreSnapshotRequestObject
+
+	request.Id = id
+	request.Sid = sid
+
+	var body RestoreSnapshotJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RestoreSnapshot(ctx, request.(RestoreSnapshotRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestoreSnapshot")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestoreSnapshotResponseObject); ok {
+		if err := validResponse.VisitRestoreSnapshotResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // UnpinSnapshot operation middleware
 func (sh *strictHandler) UnpinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
 	var request UnpinSnapshotRequestObject
@@ -5310,6 +5913,32 @@ func (sh *strictHandler) UnpinSnapshot(w http.ResponseWriter, r *http.Request, i
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UnpinSnapshotResponseObject); ok {
 		if err := validResponse.VisitUnpinSnapshotResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UnlockRepository operation middleware
+func (sh *strictHandler) UnlockRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UnlockRepositoryRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UnlockRepository(ctx, request.(UnlockRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnlockRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UnlockRepositoryResponseObject); ok {
+		if err := validResponse.VisitUnlockRepositoryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

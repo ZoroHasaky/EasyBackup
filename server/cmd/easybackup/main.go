@@ -164,6 +164,17 @@ func serve() error {
 	if err := plans.LoadSchedules(ctx); err != nil {
 		return err
 	}
+	repos.SetRoots(repository.Roots{Source: cfg.SourceRoot, Restore: cfg.RestoreRoot})
+	repos.SetNextRun(sched.NextRun)
+	if err := repos.LoadSchedules(ctx, sched.Set); err != nil {
+		return err
+	}
+	// 运行记录和日志按保留天数清理（docs/03 §11）
+	go eng.RunCleanup(ctx, func(ctx context.Context) int {
+		days := engine.DefaultLogRetentionDays
+		_ = database.GetSetting(ctx, engine.SettingLogRetentionDays, &days)
+		return days
+	})
 	sched.Start()
 	defer sched.Stop()
 

@@ -27,6 +27,7 @@ import (
 	"easybackup/internal/events"
 	"easybackup/internal/logging"
 	"easybackup/internal/restic"
+	"easybackup/internal/scheduler"
 	"easybackup/internal/secrets"
 	"easybackup/internal/storage"
 )
@@ -87,6 +88,10 @@ type Service struct {
 	InstanceName func(ctx context.Context) string
 	// Versions 是 restic、rclone 的版本，写进恢复凭据
 	ResticVersion, RcloneVersion string
+
+	roots    Roots
+	schedule func(key, spec string, fn func()) error
+	nextRun  func(key string) time.Time
 }
 
 func NewService(d *db.DB, box *secrets.Box, sec *logging.Secrets, st *storage.Service, eng *engine.Engine, ev *events.Broker, log *slog.Logger) *Service {
@@ -355,6 +360,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Repo, bool, e
 	if err != nil {
 		return nil, false, err
 	}
+	s.scheduleRepo(r)
 	// 连接已有仓库后读一次统计，界面上直接看得到占用和快照数
 	go s.refreshStats(context.WithoutCancel(ctx), r)
 	return r, created, nil
@@ -399,6 +405,14 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (*Re
 	if req.CheckReadPercent < 0 || req.CheckReadPercent > 100 {
 		return nil, apierr.BadRequest("checkReadPercent must be 0-100").WithDetails(map[string]any{"field": "checkReadPercent"})
 	}
+	for field, spec := range map[string]string{"pruneCron": req.PruneCron, "checkCron": req.CheckCron} {
+		if strings.TrimSpace(spec) == "" {
+			continue
+		}
+		if _, err := scheduler.Parse(spec); err != nil {
+			return nil, apierr.BadRequest(field + ": " + err.Error()).WithDetails(map[string]any{"field": field})
+		}
+	}
 	optsJSON, _ := json.Marshal(req.Options)
 	err := s.db.Queries().UpdateRepository(ctx, store.UpdateRepositoryParams{
 		Name: name, OptionsJson: string(optsJSON), PruneCron: strings.TrimSpace(req.PruneCron), CheckCron: strings.TrimSpace(req.CheckCron),
@@ -410,7 +424,12 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (*Re
 	if err != nil {
 		return nil, err
 	}
-	return s.Get(ctx, id)
+	r, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.scheduleRepo(r)
+	return r, nil
 }
 
 // Delete 只删除 EasyBackup 里的记录和本地缓存，不动远端的数据（docs/03 §3.5）。还被任务引用时不能删除。
@@ -440,6 +459,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 			s.log.Warn("remove repository cache", "dir", dir, "err", err)
 		}
 	}
+	s.unscheduleRepo(id)
 	s.log.Info("repository removed (remote data untouched)", "name", r.Name)
 	return nil
 }

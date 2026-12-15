@@ -8,6 +8,7 @@ import { errorMessage } from '@/api/errors'
 import type { components } from '@/api/schema'
 import PageHeader from '@/components/PageHeader.vue'
 import PlanDialog from '@/components/PlanDialog.vue'
+import RestoreDialog from '@/components/RestoreDialog.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import RoundIconButton from '@/components/ui/RoundIconButton.vue'
 import SegmentedControl from '@/components/ui/SegmentedControl.vue'
@@ -23,7 +24,6 @@ type Run = components['schemas']['Run']
 
 // 任务详情（docs/04 §2.6）：标题栏（返回、名称、上次运行的状态、启用开关；编辑、立即运行）；
 // 左边是概要和最近运行，右边是版本：这个任务的快照，目标多于一个时用分段控件切换目标。
-// 恢复在 M3 加入，这里先放按钮的位置。
 const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
@@ -43,6 +43,7 @@ const target = ref('')
 const shown = ref(20)
 const dialog = ref(false)
 const busy = ref<string>()
+const restoring = ref<Snapshot>()
 
 async function load() {
   loadError.value = ''
@@ -371,12 +372,13 @@ function lastLabel(p: Plan): string {
                 </span>
                 <span class="ops">
                   <RoundIconButton
-                    icon="history"
+                    icon="restore"
                     :label="t('snapshot.restore')"
                     variant="plain"
                     :size="32"
                     :icon-size="16"
-                    disabled
+                    :data-test="`restore-${s.shortId}`"
+                    @click="restoring = s"
                   />
                   <RoundIconButton
                     :icon="s.pinned ? 'lock_open' : 'lock'"
@@ -409,6 +411,7 @@ function lastLabel(p: Plan): string {
       </template>
     </div>
   </div>
+  <RestoreDialog :snapshot="restoring" @close="restoring = undefined" />
   <PlanDialog
     v-if="plan"
     v-model:show="dialog"

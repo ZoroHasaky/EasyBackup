@@ -572,6 +572,93 @@ paths:
           description: 已开始
         default:
           $ref: "#/components/responses/Error"
+  /repositories/{id}/prune:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: pruneRepository
+      summary: 清理
+      description: restic prune，回收已删除快照占用的空间（docs/03 §7）。放进队列，立即返回运行记录。已经在排队或运行时 409 maintenance_running。
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/check:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: checkRepository
+      summary: 校验
+      description: restic check，仓库设置了读取比例时加 --read-data-subset。放进队列，立即返回运行记录。结果记在仓库的 lastCheckStatus 上。
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/unlock:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: unlockRepository
+      summary: 解锁
+      description: restic unlock，只清除过期的锁，不清除还在使用的锁。同步执行；仓库正在运行别的操作时 409 repository_busy。
+      responses:
+        "204":
+          description: 已清除过期的锁
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots/{sid}/restore:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/SnapshotId"
+    get:
+      tags: [snapshots]
+      operationId: prepareRestore
+      summary: 恢复前的信息
+      description: 快照的大小、恢复到新目录时的路径、目标所在卷的可用空间、源目录是否可写（docs/03 §6）。
+      responses:
+        "200":
+          description: 恢复对话框要显示的内容
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestorePlan"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [snapshots]
+      operationId: restoreSnapshot
+      summary: 恢复
+      description: |
+        放进队列，排在最前面，立即返回运行记录（docs/03 §5.2、§6）。target 只能是 new（/restore 下的新目录）
+        或 original（原位置，覆盖现有文件；源目录只读挂载时 409 sources_read_only）。服务端决定实际路径。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreInput"
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
   /repositories/{id}/recovery-kit:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1290,6 +1377,16 @@ components:
           format: date-time
         lastCheckStatus:
           type: string
+          enum: [ok, failed]
+        nextPruneAt:
+          type: string
+          format: date-time
+        nextCheckAt:
+          type: string
+          format: date-time
+        plans:
+          type: integer
+          description: 使用这个仓库的备份任务数
         kitDownloadedAt:
           type: string
           format: date-time
@@ -1639,6 +1736,40 @@ components:
           type: boolean
         summary:
           $ref: "#/components/schemas/SnapshotSummary"
+    RestorePlan:
+      type: object
+      required: [snapshot, totalSize, newTarget, restoreFree, sourcesWritable, sourceFree]
+      properties:
+        snapshot:
+          $ref: "#/components/schemas/Snapshot"
+        totalSize:
+          type: integer
+          format: int64
+          description: 快照里文件的总大小；restic 0.17 之前生成的快照没有汇总，是 0
+        newTarget:
+          type: string
+          description: 恢复到新目录时的路径
+        restoreFree:
+          type: integer
+          format: int64
+          description: /restore 所在卷的可用空间，读不到时是 -1
+        sourcesWritable:
+          type: boolean
+          description: 快照里的源目录现在是否可写。只读挂载时不能恢复到原位置
+        sourceFree:
+          type: integer
+          format: int64
+    RestoreInput:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: string
+          enum: [new, original]
+        verify:
+          type: boolean
+          default: false
+          description: 恢复后校验（restic restore --verify）
     User:
       type: object
       required: [id, username]

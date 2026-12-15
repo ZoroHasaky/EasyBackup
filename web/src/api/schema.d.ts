@@ -474,6 +474,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/repositories/{id}/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 清理
+         * @description restic prune，回收已删除快照占用的空间（docs/03 §7）。放进队列，立即返回运行记录。已经在排队或运行时 409 maintenance_running。
+         */
+        post: operations["pruneRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 校验
+         * @description restic check，仓库设置了读取比例时加 --read-data-subset。放进队列，立即返回运行记录。结果记在仓库的 lastCheckStatus 上。
+         */
+        post: operations["checkRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 解锁
+         * @description restic unlock，只清除过期的锁，不清除还在使用的锁。同步执行；仓库正在运行别的操作时 409 repository_busy。
+         */
+        post: operations["unlockRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/snapshots/{sid}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 恢复前的信息
+         * @description 快照的大小、恢复到新目录时的路径、目标所在卷的可用空间、源目录是否可写（docs/03 §6）。
+         */
+        get: operations["prepareRestore"];
+        put?: never;
+        /**
+         * 恢复
+         * @description 放进队列，排在最前面，立即返回运行记录（docs/03 §5.2、§6）。target 只能是 new（/restore 下的新目录）
+         *     或 original（原位置，覆盖现有文件；源目录只读挂载时 409 sources_read_only）。服务端决定实际路径。
+         */
+        post: operations["restoreSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repositories/{id}/recovery-kit": {
         parameters: {
             query?: never;
@@ -1008,7 +1103,14 @@ export interface components {
             statsAt?: string;
             /** Format: date-time */
             lastCheckAt?: string;
-            lastCheckStatus?: string;
+            /** @enum {string} */
+            lastCheckStatus?: "ok" | "failed";
+            /** Format: date-time */
+            nextPruneAt?: string;
+            /** Format: date-time */
+            nextCheckAt?: string;
+            /** @description 使用这个仓库的备份任务数 */
+            plans?: number;
             /**
              * Format: date-time
              * @description 最近一次下载恢复凭据的时间；没有下载过时界面上提示
@@ -1191,6 +1293,34 @@ export interface components {
             planId?: string;
             pinned: boolean;
             summary?: components["schemas"]["SnapshotSummary"];
+        };
+        RestorePlan: {
+            snapshot: components["schemas"]["Snapshot"];
+            /**
+             * Format: int64
+             * @description 快照里文件的总大小；restic 0.17 之前生成的快照没有汇总，是 0
+             */
+            totalSize: number;
+            /** @description 恢复到新目录时的路径 */
+            newTarget: string;
+            /**
+             * Format: int64
+             * @description /restore 所在卷的可用空间，读不到时是 -1
+             */
+            restoreFree: number;
+            /** @description 快照里的源目录现在是否可写。只读挂载时不能恢复到原位置 */
+            sourcesWritable: boolean;
+            /** Format: int64 */
+            sourceFree: number;
+        };
+        RestoreInput: {
+            /** @enum {string} */
+            target: "new" | "original";
+            /**
+             * @description 恢复后校验（restic restore --verify）
+             * @default false
+             */
+            verify: boolean;
         };
         User: {
             /** Format: uuid */
@@ -1885,6 +2015,127 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pruneRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已放进队列 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已放进队列 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    unlockRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已清除过期的锁 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    prepareRestore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 恢复对话框要显示的内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestorePlan"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreInput"];
+            };
+        };
+        responses: {
+            /** @description 已放进队列 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
             };
             default: components["responses"]["Error"];
         };

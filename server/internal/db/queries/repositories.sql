@@ -22,3 +22,6 @@ UPDATE repositories SET kit_downloaded_at = ? WHERE id = ?;
 
 -- name: DeleteRepository :execrows
 DELETE FROM repositories WHERE id = ?;
+
+-- name: UpdateRepositoryCheck :exec
+UPDATE repositories SET last_check_at = ?, last_check_status = ? WHERE id = ?;

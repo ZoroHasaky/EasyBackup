@@ -181,8 +181,27 @@ function rowObject(row: Row): string {
 interface BackupSummary {
   backup?: { files_new?: number; data_added?: number }
 }
+interface OtherSummary {
+  restore?: { files_restored?: number; bytes_restored?: number }
+  prune?: { bytes?: { remove_total?: number } }
+  check?: { num_errors?: number }
+}
 function summaryText(rs: Run[]): string {
-  if (rs[0]?.kind !== 'backup') return ''
+  const first = rs[0]
+  if (!first) return ''
+  const o = first.summary as OtherSummary
+  if (first.kind === 'restore' && o.restore)
+    return t('runs.summaryRestore', {
+      files: o.restore.files_restored ?? 0,
+      bytes: formatBytes(o.restore.bytes_restored ?? 0),
+    })
+  if (first.kind === 'prune' && o.prune)
+    return t('runs.summaryPrune', { bytes: formatBytes(o.prune.bytes?.remove_total ?? 0) })
+  if (first.kind === 'check' && o.check)
+    return o.check.num_errors
+      ? t('runs.summaryCheckErrors', { n: o.check.num_errors })
+      : t('runs.summaryCheck')
+  if (first.kind !== 'backup') return ''
   let files = 0
   let bytes = 0
   let any = false

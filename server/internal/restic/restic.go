@@ -49,6 +49,9 @@ type Env struct {
 }
 
 // environ 生成子进程的全部环境变量。只有 PATH 和 TZ 取自主进程，其余都是显式给出的。
+// Environ 返回启动 restic 时用的环境变量（测试里直接启动 restic 时用）。
+func (e Env) Environ() []string { return e.environ() }
+
 func (e Env) environ() []string {
 	out := []string{
 		"RESTIC_REPOSITORY=" + e.Repository,

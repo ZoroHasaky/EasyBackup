@@ -2,7 +2,7 @@
 import { NAlert, NButton, NDropdown, NEmpty, NModal, NSpin, useDialog, useMessage } from 'naive-ui'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { api, toApiError } from '@/api/client'
 import { errorMessage } from '@/api/errors'
 import type { components } from '@/api/schema'
@@ -20,7 +20,7 @@ type Storage = components['schemas']['Storage']
 type Run = components['schemas']['Run']
 
 // 管理 · 仓库（docs/04 §2.8）：每行是名称和路径、存储、占用空间和快照数、最近一次自检或校验的结果；
-// 右边是恢复凭据（还没有下载过时带黄色圆点）、自检、更多。清理、校验、解锁在 M3 加入“更多”。
+// 右边是恢复凭据（还没有下载过时带黄色圆点）、自检、更多（详情、清理、校验、解锁、刷新统计、运行记录、删除）。
 const { t, te } = useI18n()
 const message = useMessage()
 const dialogs = useDialog()
@@ -117,13 +117,43 @@ function confirmRemove(r: Repository) {
 }
 
 const moreOptions = computed(() => [
+  { key: 'open', label: t('repositories.open') },
+  { key: 'prune', label: t('repositories.prune') },
+  { key: 'check', label: t('repositories.checkNow') },
+  { key: 'unlock', label: t('repositories.unlock') },
   { key: 'refresh', label: t('repositories.refreshStats') },
   { key: 'runs', label: t('repositories.viewRuns') },
   { type: 'divider', key: 'd1' },
   { key: 'delete', label: t('common.delete') },
 ])
+async function maintenance(r: Repository, kind: 'prune' | 'check') {
+  const { error } =
+    kind === 'prune'
+      ? await api.POST('/repositories/{id}/prune', { params: { path: { id: r.id } } })
+      : await api.POST('/repositories/{id}/check', { params: { path: { id: r.id } } })
+  if (error) message.error(errorMessage(toApiError(error), t, te))
+  else message.info(t(kind === 'prune' ? 'repositories.pruneQueued' : 'repositories.checkQueued'))
+}
+function unlock(r: Repository) {
+  dialogs.warning({
+    title: t('repositories.unlockConfirmTitle'),
+    content: t('repositories.unlockConfirm'),
+    positiveText: t('repositories.unlock'),
+    negativeText: t('common.cancel'),
+    onPositiveClick: async () => {
+      const { error, response } = await api.POST('/repositories/{id}/unlock', {
+        params: { path: { id: r.id } },
+      })
+      if (error || !response.ok) message.error(errorMessage(toApiError(error), t, te))
+      else message.success(t('repositories.unlocked'))
+    },
+  })
+}
 function onMore(r: Repository, key: string) {
-  if (key === 'refresh') void refresh(r)
+  if (key === 'open') void router.push({ name: 'repository', params: { id: r.id } })
+  else if (key === 'prune' || key === 'check') void maintenance(r, key)
+  else if (key === 'unlock') unlock(r)
+  else if (key === 'refresh') void refresh(r)
   else if (key === 'runs') void router.push({ name: 'runs', query: { repositoryId: r.id } })
   else if (key === 'delete') confirmRemove(r)
 }
@@ -206,7 +236,12 @@ function goAddStorage() {
           <span class="main">
             <span class="badge"><AppIcon :name="icons[r.storageType] ?? 'inventory_2'" :size="18" /></span>
             <span class="text">
-              <span class="name">{{ r.name }}</span>
+              <RouterLink
+                :to="{ name: 'repository', params: { id: r.id } }"
+                class="name"
+                :data-test="`repo-link-${r.id}`"
+                >{{ r.name }}</RouterLink
+              >
               <span class="eb-muted eb-mono sub" :title="r.url">{{ r.url }}</span>
             </span>
           </span>
@@ -218,9 +253,19 @@ function goAddStorage() {
             </template>
             <span v-else class="eb-muted">—</span>
           </span>
-          <span class="check">
-            <span class="eb-dot" :class="selftestState(r).dot" />
-            <span class="eb-muted">{{ selftestState(r).text }}</span>
+          <span class="check col">
+            <span class="line">
+              <span class="eb-dot" :class="selftestState(r).dot" />
+              <span class="eb-muted">{{ selftestState(r).text }}</span>
+            </span>
+            <span v-if="r.lastCheckAt" class="line" :data-test="`check-${r.id}`">
+              <span class="eb-dot" :class="r.lastCheckStatus === 'failed' ? 'failed' : 'success'" />
+              <span :class="r.lastCheckStatus === 'failed' ? 'bad' : 'eb-muted'">{{
+                t(r.lastCheckStatus === 'failed' ? 'repositories.checkFailed' : 'repositories.checkOk', {
+                  at: formatDateTime(r.lastCheckAt),
+                })
+              }}</span>
+            </span>
           </span>
           <span class="ops">
             <span class="kit-btn" :class="{ alert: !r.kitDownloadedAt }">
@@ -341,6 +386,11 @@ function goAddStorage() {
 }
 .name {
   font-weight: 600;
+  color: var(--eb-text);
+  text-decoration: none;
+}
+.name:hover {
+  color: var(--eb-primary-text);
 }
 .sub {
   font-size: 12px;
@@ -350,9 +400,17 @@ function goAddStorage() {
 }
 .check {
   display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.check .line {
+  display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+}
+.bad {
+  color: var(--eb-danger);
 }
 .ops {
   display: flex;
