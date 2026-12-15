@@ -546,6 +546,27 @@ func TestNotifyAPI(t *testing.T) {
 	if rec := ts.json(http.MethodPut, base+"/enabled", map[string]any{"enabled": false}); !strings.Contains(rec.Body.String(), `"enabled":false`) {
 		t.Fatalf("disable: %s", rec.Body)
 	}
+	// 系统设置：维护通知的渠道要存在；并发上限立即生效
+	rec = ts.do(http.MethodGet, "/api/v1/settings", "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"logRetentionDays":30`) || !strings.Contains(rec.Body.String(), `"maintenanceChannels":[]`) {
+		t.Fatalf("settings: %d %s", rec.Code, rec.Body)
+	}
+	set := map[string]any{"instanceName": "家里的 NAS", "concurrency": 3, "logRetentionDays": 7, "maintenanceChannels": []string{c.Id.String()}}
+	if rec := ts.json(http.MethodPut, "/api/v1/settings", set); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), c.Id.String()) ||
+		ts.engine.Concurrency() != 3 {
+		t.Fatalf("put settings: %d %s", rec.Code, rec.Body)
+	}
+	set["maintenanceChannels"] = []string{"6f1c2a5e-8f0b-4c3d-9e2a-1b7d5c4a3f20"}
+	if rec := ts.json(http.MethodPut, "/api/v1/settings", set); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "maintenanceChannels") {
+		t.Fatalf("missing channel: %d %s", rec.Code, rec.Body)
+	}
+	set["maintenanceChannels"], set["concurrency"] = []string{}, 9
+	if rec := ts.json(http.MethodPut, "/api/v1/settings", set); rec.Code != http.StatusBadRequest {
+		t.Fatalf("concurrency 9: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/system/info", "", ""); !strings.Contains(rec.Body.String(), "家里的 NAS") {
+		t.Fatalf("instance name: %s", rec.Body)
+	}
 	if rec := ts.json(http.MethodDelete, base, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete: %d", rec.Code)
 	}

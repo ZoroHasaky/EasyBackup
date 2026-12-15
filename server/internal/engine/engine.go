@@ -129,6 +129,10 @@ type Engine struct {
 	limit int
 	wg    sync.WaitGroup
 	ctx   context.Context
+
+	// OnFinish 在一条记录结束（成功、失败、取消、中断）并写入数据库后调用，在 Start 之前设置。
+	// 通知用它（docs/03 §10.2）。调用时不持有引擎的锁，可以读运行记录
+	OnFinish func(r *Record)
 }
 
 type queued struct {
@@ -489,6 +493,11 @@ func (e *Engine) finish(ctx context.Context, id string, res Result) error {
 		return err
 	}
 	e.publish(ctx, id)
+	if e.OnFinish != nil {
+		if r, err := e.Get(ctx, id); err == nil {
+			e.OnFinish(r)
+		}
+	}
 	return nil
 }
 

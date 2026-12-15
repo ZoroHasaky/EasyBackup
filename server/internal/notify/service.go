@@ -237,7 +237,7 @@ func (s *Service) send(ctx context.Context, c *Channel, m Message) error {
 	return do(ctx, s.client, r)
 }
 
-// Send 在后台把消息发给这些渠道，各渠道并行。找不到或停用的渠道跳过；失败时重试 3 次，仍然失败则写进日志。
+// Send 在后台把消息发给这些渠道。ctx 结束后不再重试，各渠道并行。找不到或停用的渠道跳过；失败时重试 3 次，仍然失败则写进日志。
 // 不返回错误：通知不影响备份的结果（docs/03 §10.2）。
 func (s *Service) Send(ctx context.Context, channelIDs []string, m Message) {
 	seen := map[string]bool{}
@@ -267,7 +267,12 @@ func (s *Service) Send(ctx context.Context, channelIDs []string, m Message) {
 
 func (s *Service) sendRetry(ctx context.Context, c *Channel, m Message) {
 	for attempt := 0; ; attempt++ {
-		err := s.send(ctx, c, m)
+		// 第一次发送不随 ctx 取消（有超时）：停止服务前刚结束的备份也能发出通知；之后的重试随 ctx 结束
+		sendCtx := ctx
+		if attempt == 0 {
+			sendCtx = context.WithoutCancel(ctx)
+		}
+		err := s.send(sendCtx, c, m)
 		if err == nil {
 			s.log.Info("notification sent", "channel", c.Name, "event", m.Event)
 			return

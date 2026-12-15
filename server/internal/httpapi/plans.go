@@ -8,6 +8,7 @@ import (
 
 	"easybackup/internal/apierr"
 	"easybackup/internal/engine"
+	"easybackup/internal/notify"
 	"easybackup/internal/plan"
 	"easybackup/internal/repository"
 	"easybackup/internal/scheduler"
@@ -57,6 +58,10 @@ func (s *Server) toPlan(ctx context.Context, p *plan.Plan) (Plan, error) {
 		rid, _ := uuid.Parse(t.RepositoryID)
 		out.Targets[i] = PlanTarget{RepositoryId: rid, RepositoryName: t.RepositoryName}
 	}
+	out.Notify = NotifyRule{Channels: uuids(p.Notify.Channels), Events: make([]NotifyRuleEvents, len(p.Notify.Events))}
+	for i, e := range p.Notify.Events {
+		out.Notify.Events[i] = NotifyRuleEvents(e)
+	}
 	if next := s.plans.NextRun(p.ID); !next.IsZero() {
 		out.NextRunAt = &next
 	}
@@ -81,6 +86,13 @@ func fromPlanInput(b *PlanInput) plan.Input {
 	}
 	for _, t := range b.Targets {
 		in.Targets = append(in.Targets, t.String())
+	}
+	if n := b.Notify; n != nil {
+		rule := notify.Rule{Channels: strs(n.Channels), Events: []string{}}
+		for _, e := range n.Events {
+			rule.Events = append(rule.Events, string(e))
+		}
+		in.Notify = &rule
 	}
 	return in
 }

@@ -109,6 +109,27 @@ func (e NotifyConfigSecurity) Valid() bool {
 	}
 }
 
+// Defines values for NotifyRuleEvents.
+const (
+	NotifyRuleEventsFailed  NotifyRuleEvents = "failed"
+	NotifyRuleEventsSuccess NotifyRuleEvents = "success"
+	NotifyRuleEventsWarning NotifyRuleEvents = "warning"
+)
+
+// Valid indicates whether the value is a known member of the NotifyRuleEvents enum.
+func (e NotifyRuleEvents) Valid() bool {
+	switch e {
+	case NotifyRuleEventsFailed:
+		return true
+	case NotifyRuleEventsSuccess:
+		return true
+	case NotifyRuleEventsWarning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RepositoryLastCheckStatus.
 const (
 	RepositoryLastCheckStatusFailed RepositoryLastCheckStatus = "failed"
@@ -553,6 +574,18 @@ type NotifyConfig struct {
 // NotifyConfigSecurity defines model for NotifyConfig.Security.
 type NotifyConfigSecurity string
 
+// NotifyRule 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果
+type NotifyRule struct {
+	// Channels 通知哪些渠道。删除渠道后它的 ID 留在这里，发送时跳过
+	Channels []openapi_types.UUID `json:"channels"`
+
+	// Events 通知哪些结果。warning 包含部分成功。新建任务时默认 [warning, failed]
+	Events []NotifyRuleEvents `json:"events"`
+}
+
+// NotifyRuleEvents defines model for NotifyRule.Events.
+type NotifyRuleEvents string
+
 // NotifySecret 敏感的字段，只写不读。修改时不传或传空串表示保持原值
 type NotifySecret struct {
 	// BotToken telegram 的 Bot Token
@@ -595,6 +628,9 @@ type Plan struct {
 	// NextRunAt 下一次按计划运行的时刻；停用或没有计划时没有
 	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
 
+	// Notify 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果
+	Notify NotifyRule `json:"notify"`
+
 	// Options 备份选项（docs/03 §4.1）
 	Options PlanOptions `json:"options"`
 
@@ -615,6 +651,9 @@ type PlanInput struct {
 	Enabled  *bool     `json:"enabled,omitempty"`
 	Excludes *[]string `json:"excludes,omitempty"`
 	Name     string    `json:"name"`
+
+	// Notify 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果
+	Notify *NotifyRule `json:"notify,omitempty"`
 
 	// Options 备份选项（docs/03 §4.1）
 	Options *PlanOptions `json:"options,omitempty"`
@@ -871,6 +910,21 @@ type S3ConfigPreset string
 type SchedulePreview struct {
 	Next     []time.Time `json:"next"`
 	Timezone string      `json:"timezone"`
+}
+
+// Settings defines model for Settings.
+type Settings struct {
+	// Concurrency 全局并发上限，同时运行的操作数（docs/03 §5.2）
+	Concurrency int `json:"concurrency"`
+
+	// InstanceName 实例名，显示在顶栏和通知标题里
+	InstanceName string `json:"instanceName"`
+
+	// LogRetentionDays 运行记录和日志保留的天数
+	LogRetentionDays int `json:"logRetentionDays"`
+
+	// MaintenanceChannels 校验失败、清理失败时通知的渠道
+	MaintenanceChannels []openapi_types.UUID `json:"maintenanceChannels"`
 }
 
 // SetupCodeInput defines model for SetupCodeInput.
@@ -1181,6 +1235,9 @@ type GetRecoveryKitJSONRequestBody GetRecoveryKitJSONBody
 // RestoreSnapshotJSONRequestBody defines body for RestoreSnapshot for application/json ContentType.
 type RestoreSnapshotJSONRequestBody = RestoreInput
 
+// UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
+type UpdateSettingsJSONRequestBody = Settings
+
 // SetupJSONRequestBody defines body for Setup for application/json ContentType.
 type SetupJSONRequestBody = SetupInput
 
@@ -1336,6 +1393,12 @@ type ServerInterface interface {
 	// PreviewSchedule cron 表达式接下来几次运行的时刻
 	// (GET /schedule/preview)
 	PreviewSchedule(w http.ResponseWriter, r *http.Request, params PreviewScheduleParams)
+	// GetSettings 系统设置
+	// (GET /settings)
+	GetSettings(w http.ResponseWriter, r *http.Request)
+	// UpdateSettings 修改系统设置
+	// (PUT /settings)
+	UpdateSettings(w http.ResponseWriter, r *http.Request)
 	// Setup 完成初始化
 	// (POST /setup)
 	Setup(w http.ResponseWriter, r *http.Request)
@@ -1647,6 +1710,18 @@ func (_ Unimplemented) GetRunLog(w http.ResponseWriter, r *http.Request, id Id, 
 // PreviewSchedule cron 表达式接下来几次运行的时刻
 // (GET /schedule/preview)
 func (_ Unimplemented) PreviewSchedule(w http.ResponseWriter, r *http.Request, params PreviewScheduleParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetSettings 系统设置
+// (GET /settings)
+func (_ Unimplemented) GetSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateSettings 修改系统设置
+// (PUT /settings)
+func (_ Unimplemented) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2938,6 +3013,34 @@ func (siw *ServerInterfaceWrapper) PreviewSchedule(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // Setup operation middleware
 func (siw *ServerInterfaceWrapper) Setup(w http.ResponseWriter, r *http.Request) {
 
@@ -3424,6 +3527,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/notify/channels/{id}/test", wrapper.TestNotifyChannel)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/settings", wrapper.GetSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/settings", wrapper.UpdateSettings)
 	})
 
 	return r
@@ -5200,6 +5309,83 @@ func (response PreviewScheduledefaultJSONResponse) VisitPreviewScheduleResponse(
 	return err
 }
 
+type GetSettingsRequestObject struct {
+}
+
+type GetSettingsResponseObject interface {
+	VisitGetSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetSettings200JSONResponse Settings
+
+func (response GetSettings200JSONResponse) VisitGetSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSettingsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetSettingsdefaultJSONResponse) VisitGetSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSettingsRequestObject struct {
+	Body *UpdateSettingsJSONRequestBody
+}
+
+type UpdateSettingsResponseObject interface {
+	VisitUpdateSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateSettings200JSONResponse Settings
+
+func (response UpdateSettings200JSONResponse) VisitUpdateSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSettingsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response UpdateSettingsdefaultJSONResponse) VisitUpdateSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetupRequestObject struct {
 	Body *SetupJSONRequestBody
 }
@@ -5755,6 +5941,12 @@ type StrictServerInterface interface {
 	// PreviewSchedule cron 表达式接下来几次运行的时刻
 	// (GET /schedule/preview)
 	PreviewSchedule(ctx context.Context, request PreviewScheduleRequestObject) (PreviewScheduleResponseObject, error)
+	// GetSettings 系统设置
+	// (GET /settings)
+	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
+	// UpdateSettings 修改系统设置
+	// (PUT /settings)
+	UpdateSettings(ctx context.Context, request UpdateSettingsRequestObject) (UpdateSettingsResponseObject, error)
 	// Setup 完成初始化
 	// (POST /setup)
 	Setup(ctx context.Context, request SetupRequestObject) (SetupResponseObject, error)
@@ -7099,6 +7291,61 @@ func (sh *strictHandler) PreviewSchedule(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewScheduleResponseObject); ok {
 		if err := validResponse.VisitPreviewScheduleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSettings operation middleware
+func (sh *strictHandler) GetSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSettings(ctx, request.(GetSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSettingsResponseObject); ok {
+		if err := validResponse.VisitGetSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSettings operation middleware
+func (sh *strictHandler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var request UpdateSettingsRequestObject
+
+	var body UpdateSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateSettings(ctx, request.(UpdateSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

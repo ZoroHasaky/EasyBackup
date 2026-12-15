@@ -1131,6 +1131,40 @@ paths:
                 $ref: "#/components/schemas/TestResult"
         default:
           $ref: "#/components/responses/Error"
+  /settings:
+    get:
+      tags: [system]
+      operationId: getSettings
+      summary: 系统设置
+      responses:
+        "200":
+          description: 当前的设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [system]
+      operationId: updateSettings
+      summary: 修改系统设置
+      description: 并发上限立即生效，已经在运行的操作不受影响。渠道不存在时返回 bad_request。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Settings"
+      responses:
+        "200":
+          description: 修改后的设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        default:
+          $ref: "#/components/responses/Error"
 components:
   parameters:
     SnapshotId:
@@ -1737,7 +1771,7 @@ components:
           format: date-time
     Plan:
       type: object
-      required: [id, name, enabled, sources, excludes, options, cron, retention, targets, createdAt, updatedAt]
+      required: [id, name, enabled, sources, excludes, options, cron, retention, targets, notify, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -1773,12 +1807,57 @@ components:
           description: 下一次按计划运行的时刻；停用或没有计划时没有
         lastRun:
           $ref: "#/components/schemas/PlanLastRun"
+        notify:
+          $ref: "#/components/schemas/NotifyRule"
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+    NotifyRule:
+      type: object
+      description: 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果
+      required: [channels, events]
+      properties:
+        channels:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+          description: 通知哪些渠道。删除渠道后它的 ID 留在这里，发送时跳过
+        events:
+          type: array
+          items:
+            type: string
+            enum: [success, warning, failed]
+          description: 通知哪些结果。warning 包含部分成功。新建任务时默认 [warning, failed]
+    Settings:
+      type: object
+      required: [instanceName, concurrency, logRetentionDays, maintenanceChannels]
+      properties:
+        instanceName:
+          type: string
+          maxLength: 64
+          description: 实例名，显示在顶栏和通知标题里
+        concurrency:
+          type: integer
+          minimum: 1
+          maximum: 8
+          description: 全局并发上限，同时运行的操作数（docs/03 §5.2）
+        logRetentionDays:
+          type: integer
+          minimum: 1
+          maximum: 3650
+          description: 运行记录和日志保留的天数
+        maintenanceChannels:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+          description: 校验失败、清理失败时通知的渠道
     PlanInput:
       type: object
       required: [name, sources, targets]
@@ -1816,6 +1895,8 @@ components:
           items:
             type: string
             format: uuid
+        notify:
+          $ref: "#/components/schemas/NotifyRule"
     PlanRunStarted:
       type: object
       required: [groupId, runs]

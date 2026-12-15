@@ -23,6 +23,7 @@ import (
 	"easybackup/internal/db/store"
 	"easybackup/internal/engine"
 	"easybackup/internal/events"
+	"easybackup/internal/notify"
 	"easybackup/internal/repository"
 	"easybackup/internal/restic"
 	"easybackup/internal/scheduler"
@@ -74,6 +75,7 @@ type Plan struct {
 	Cron      string
 	Retention Retention
 	Targets   []Target
+	Notify    notify.Rule
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -88,6 +90,8 @@ type Input struct {
 	Cron      string
 	Retention Retention
 	Targets   []string
+	// Notify 为 nil 时：新建用默认值，修改保持原值
+	Notify *notify.Rule
 }
 
 // Service 管理备份任务。
@@ -100,6 +104,8 @@ type Service struct {
 	log        *slog.Logger
 	sourceRoot string
 	now        func() time.Time
+	// Notify 校验通知设置里的渠道；为 nil 时不校验（测试）
+	Notify *notify.Service
 	// InstanceName 返回实例名，备份时用作 --host（docs/03 §4.2）
 	InstanceName func(ctx context.Context) string
 }
@@ -195,6 +201,9 @@ func (s *Service) validate(ctx context.Context, in *Input) error {
 			return err
 		}
 	}
+	if in.Notify != nil && s.Notify != nil {
+		return s.Notify.ValidateRule(ctx, in.Notify)
+	}
 	return nil
 }
 
@@ -224,6 +233,7 @@ func (s *Service) decode(row store.Plan, targets []store.PlanTarget, names map[s
 			return nil, fmt.Errorf("plan %s: %w", row.ID, err)
 		}
 	}
+	p.Notify = notify.ParseRule(row.NotifyJson)
 	for _, t := range targets {
 		if t.PlanID == row.ID {
 			p.Targets = append(p.Targets, Target{RepositoryID: t.RepositoryID, RepositoryName: names[t.RepositoryID]})
@@ -311,12 +321,16 @@ func (s *Service) Create(ctx context.Context, in Input) (*Plan, error) {
 	if err := s.validate(ctx, &in); err != nil {
 		return nil, err
 	}
+	rule := notify.ParseRule("{}")
+	if in.Notify != nil {
+		rule = *in.Notify
+	}
 	id := uuid.NewString()
 	now := s.now().UnixMilli()
 	err := s.db.Tx(ctx, func(q *store.Queries) error {
 		if err := q.CreatePlan(ctx, store.CreatePlanParams{
 			ID: id, Name: in.Name, Enabled: boolInt(in.Enabled), SourcesJson: marshal(in.Sources), ExcludesJson: marshal(nonNil(in.Excludes)),
-			OptionsJson: marshal(in.Options), Cron: in.Cron, RetentionJson: marshal(in.Retention), NotifyJson: "{}",
+			OptionsJson: marshal(in.Options), Cron: in.Cron, RetentionJson: marshal(in.Retention), NotifyJson: marshal(rule),
 			CreatedAt: now, UpdatedAt: now,
 		}); err != nil {
 			return err
@@ -337,16 +351,21 @@ func (s *Service) Create(ctx context.Context, in Input) (*Plan, error) {
 
 // Update 修改任务。已经在运行的不受影响，下一次运行用新的设置。
 func (s *Service) Update(ctx context.Context, id string, in Input) (*Plan, error) {
-	if _, err := s.Get(ctx, id); err != nil {
+	cur, err := s.Get(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.validate(ctx, &in); err != nil {
 		return nil, err
 	}
-	err := s.db.Tx(ctx, func(q *store.Queries) error {
+	rule := cur.Notify
+	if in.Notify != nil {
+		rule = *in.Notify
+	}
+	err = s.db.Tx(ctx, func(q *store.Queries) error {
 		if err := q.UpdatePlan(ctx, store.UpdatePlanParams{
 			Name: in.Name, Enabled: boolInt(in.Enabled), SourcesJson: marshal(in.Sources), ExcludesJson: marshal(nonNil(in.Excludes)),
-			OptionsJson: marshal(in.Options), Cron: in.Cron, RetentionJson: marshal(in.Retention), NotifyJson: "{}",
+			OptionsJson: marshal(in.Options), Cron: in.Cron, RetentionJson: marshal(in.Retention), NotifyJson: marshal(rule),
 			UpdatedAt: s.now().UnixMilli(), ID: id,
 		}); err != nil {
 			return err

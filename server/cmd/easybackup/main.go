@@ -142,11 +142,6 @@ func serve() error {
 	workers := 1
 	_ = database.GetSetting(ctx, engine.SettingConcurrency, &workers)
 	eng := engine.New(database, broker, sec, log, engine.Options{Workers: workers, LogDir: filepath.Join(cfg.DataDir, "logs", "runs")})
-	if err := eng.Start(ctx); err != nil {
-		return err
-	}
-	// 停止时 ctx 结束，运行中的操作收到取消信号（restic 收到中断信号后释放仓库锁，docs/03 §1.4）
-	defer eng.Wait()
 
 	instanceName := func(ctx context.Context) string {
 		name := auth.DefaultInstanceName
@@ -167,6 +162,14 @@ func serve() error {
 	sched := scheduler.New(loc, log)
 	plans := plan.NewService(database, repos, eng, sched, broker, log, cfg.SourceRoot)
 	plans.InstanceName = instanceName
+	plans.Notify = notifier
+	// 一次任务运行结束、校验或清理失败时发通知（docs/03 §10.2）
+	eng.OnFinish = notify.NewDispatcher(ctx, notifier, eng, loc).OnFinish
+	if err := eng.Start(ctx); err != nil {
+		return err
+	}
+	// 停止时 ctx 结束，运行中的操作收到取消信号（restic 收到中断信号后释放仓库锁，docs/03 §1.4）
+	defer eng.Wait()
 	if err := plans.LoadSchedules(ctx); err != nil {
 		return err
 	}
