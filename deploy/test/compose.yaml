@@ -2,6 +2,7 @@
 # 和要验收的实例放在同一个 compose 项目里，实例用服务名访问：
 #   S3     http://eb-s3:9000     Access Key eb-test-key / Secret Key eb-test-secret-123，桶 eb-test
 #   WebDAV http://eb-dav:8080    用户 eb-dav / 密码 eb-dav-pass-123
+#   源目录 /sources/testdata，开发机经 http://<fn>:18890 写入（eb-src）
 # 用法：docker compose -f compose.yaml -f test/compose.yaml up -d
 services:
   eb-s3:
@@ -28,9 +29,24 @@ services:
     volumes:
       - eb-dav:/srv/dav
     restart: unless-stopped
+  # 验收时要改动源目录的内容（docs/05 M2）。这个卷用 WebDAV 共享给开发机写文件（不带认证，只在验收实例里用），
+  # 同一个卷以只读方式挂到 easybackup 的 /sources/testdata
+  eb-src:
+    image: ${EASYBACKUP_IMAGE:-easybackup:local}
+    entrypoint: ["sh", "-c"]
+    command:
+      - exec rclone serve webdav /srv --addr :8080 --config /dev/null
+    ports:
+      - "${EB_SRC_PORT:-18890}:8080"
+    volumes:
+      - eb-src:/srv
+    restart: unless-stopped
   easybackup:
-    depends_on: [eb-s3, eb-dav]
+    depends_on: [eb-s3, eb-dav, eb-src]
+    volumes:
+      - eb-src:/sources/testdata:ro
 
 volumes:
   eb-s3:
   eb-dav:
+  eb-src:

@@ -8,12 +8,12 @@
 //   6. 让一个目标的存储不可用：另一个照常完成，整次运行显示“部分成功”
 //   7. 运行中点取消，记录显示“已取消”；随后再次运行能成功（仓库锁已经释放）
 //
-// 源目录的内容由 SOURCE_CMD 指定的命令改动（fn 上是 docker exec 进一个可写挂载的辅助容器，本机直接写文件）。
 // 用法：
-//   EASYBACKUP_URL=http://192.168.10.78:18810 EASYBACKUP_PASS=... SOURCE_DIR=<源目录在本机能写的位置> node dev/m2/ui-check.mjs
-//   fn 上源目录在 fn 的磁盘上，SOURCE_SH 是在 fn 上执行 shell 的前缀命令（见 dev/fn/m2-check.sh）
+//   fn 上的验收实例（deploy.sh <目录> <端口> test）：
+//     EASYBACKUP_URL=http://192.168.10.78:18810 EASYBACKUP_PASS=... SOURCE_NAME=testdata SOURCE_DAV=http://192.168.10.78:18890 node dev/m2/ui-check.mjs
+//   本机（dev/endpoints.sh 的测试端点）：TEST_S3=http://127.0.0.1:19000 TEST_DAV=http://127.0.0.1:19001 SOURCE_DIR=<EASYBACKUP_SOURCE_ROOT>/photos
 // 通过时退出码是 0。
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -25,10 +25,10 @@ const password = process.env.EASYBACKUP_PASS
 if (!password) throw new Error('set EASYBACKUP_PASS')
 const S3 = process.env.TEST_S3 || 'http://eb-s3:9000'
 const DAV = process.env.TEST_DAV || 'http://eb-dav:8080'
-// 源目录里的子目录名（容器里是 /sources/<SOURCE_NAME>）。写文件用 SOURCE_DIR（本机路径）或 SOURCE_SH（远程 shell）
+// 源目录里的子目录名（容器里是 /sources/<SOURCE_NAME>）。写文件用 SOURCE_DIR（本机路径）或 SOURCE_DAV（fn 上的 eb-src）
 const SOURCE_NAME = process.env.SOURCE_NAME || 'photos'
 const SOURCE_DIR = process.env.SOURCE_DIR
-const SOURCE_SH = process.env.SOURCE_SH
+const SOURCE_DAV = process.env.SOURCE_DAV
 const edge = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 const shots = process.env.SHOTS_DIR || 'dev/data/m2-check'
 mkdirSync(shots, { recursive: true })
@@ -37,21 +37,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const suffix = Date.now().toString(36)
 
 // ---- 源目录 ----
-// 写 n 个随机文件，每个 size 字节；name 带目录时相对于源目录
-function writeFiles(files) {
-  if (SOURCE_DIR) {
-    for (const [name, size] of files) {
+// 写文件：files 是 [相对于源目录的路径, 字节数]。SOURCE_DIR 是本机目录；SOURCE_DAV 是 fn 上 eb-src 的地址
+// （deploy/test/compose.yaml，同一个卷只读挂在 /sources/testdata）
+async function writeFiles(files) {
+  for (const [name, size] of files) {
+    if (SOURCE_DIR) {
       const p = join(SOURCE_DIR, name)
       mkdirSync(join(p, '..'), { recursive: true })
       writeFileSync(p, randomBytes(size))
+      continue
     }
-    return
+    if (!SOURCE_DAV) throw new Error('set SOURCE_DIR or SOURCE_DAV')
+    const parts = name.split('/')
+    for (let i = 1; i < parts.length; i++) await fetch(`${SOURCE_DAV}/${parts.slice(0, i).join('/')}`, { method: 'MKCOL' })
+    const res = await fetch(`${SOURCE_DAV}/${name}`, { method: 'PUT', body: randomBytes(size) })
+    if (!res.ok) throw new Error(`PUT ${name}: ${res.status}`)
   }
-  if (!SOURCE_SH) throw new Error('set SOURCE_DIR or SOURCE_SH')
-  const script = files
-    .map(([name, size]) => `mkdir -p "$(dirname "$D/${name}")" && head -c ${size} /dev/urandom > "$D/${name}"`)
-    .join(' && ')
-  execFileSync('bash', ['-c', `${SOURCE_SH} ${JSON.stringify(script)}`], { stdio: 'inherit' })
 }
 
 // ---- 接口 ----
@@ -178,7 +179,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
 
   // 准备：源文件、存储、仓库（接口）
-  writeFiles(Array.from({ length: 6 }, (_, i) => [`m2-${suffix}/img${i}.bin`, 2 * MiB]).concat([[`m2-${suffix}/skip.tmp`, 4096]]))
+  await writeFiles(Array.from({ length: 6 }, (_, i) => [`m2-${suffix}/img${i}.bin`, 2 * MiB]).concat([[`m2-${suffix}/skip.tmp`, 4096]]))
   await call('POST', '/auth/login', { username: user, password })
   const s3 = await call('POST', '/storages', {
     name: `m2-s3-${suffix}`,
@@ -264,7 +265,7 @@ try {
   await shot('05-run-done')
 
   // 3. 改动几个文件再运行：新增的数据量与改动的大小相当（改 1 个 2 MiB，加 1 个 1 MiB）
-  writeFiles([[`m2-${suffix}/img0.bin`, 2 * MiB], [`m2-${suffix}/new.bin`, 1 * MiB]])
+  await writeFiles([[`m2-${suffix}/img0.bin`, 2 * MiB], [`m2-${suffix}/new.bin`, 1 * MiB]])
   await call('POST', `/plans/${plan.id}/run`)
   lg = await lastGroup(plan.id)
   group = await waitGroup(plan.id, lg.groupId)
@@ -365,7 +366,7 @@ try {
   await call('PUT', `/storages/${dav.id}`, { name: dav.name, type: 'webdav', webdav: { url: DAV, user: 'eb-dav' } })
 
   // 7. 取消：放 120 MiB 进去，运行中在运行详情里点取消
-  writeFiles(Array.from({ length: 60 }, (_, i) => [`m2-${suffix}/big/b${i}.bin`, 2 * MiB]))
+  await writeFiles(Array.from({ length: 60 }, (_, i) => [`m2-${suffix}/big/b${i}.bin`, 2 * MiB]))
   await call('PUT', `/plans/${plan.id}`, { ...planInput(p2), cron: '', targets: [r1.id] })
   await call('POST', `/plans/${plan.id}/run`)
   lg = await lastGroup(plan.id)
