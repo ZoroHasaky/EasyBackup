@@ -16,6 +16,7 @@ import (
 	"easybackup/internal/engine"
 	"easybackup/internal/events"
 	"easybackup/internal/httpx"
+	"easybackup/internal/repository"
 	"easybackup/internal/storage"
 	"easybackup/internal/sysinfo"
 	"easybackup/internal/version"
@@ -35,6 +36,7 @@ type Deps struct {
 	DB       *db.DB
 	Auth     *auth.Service
 	Storages *storage.Service
+	Repos    *repository.Service
 	Engine   *engine.Engine
 	Events   *events.Broker
 	Log      *slog.Logger
@@ -50,6 +52,7 @@ type Server struct {
 	db          *db.DB
 	auth        *auth.Service
 	storages    *storage.Service
+	repos       *repository.Service
 	engine      *engine.Engine
 	broker      *events.Broker
 	log         *slog.Logger
@@ -63,7 +66,7 @@ func NewServer(d Deps) *Server {
 	if tz == "" || tz == "Local" {
 		tz = "UTC"
 	}
-	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, engine: d.Engine, broker: d.Events, log: d.Log, sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz}
+	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, repos: d.Repos, engine: d.Engine, broker: d.Events, log: d.Log, sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz}
 }
 
 func (s *Server) GetSystemInfo(ctx context.Context, _ GetSystemInfoRequestObject) (GetSystemInfoResponseObject, error) {

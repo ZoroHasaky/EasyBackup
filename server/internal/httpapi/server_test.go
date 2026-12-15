@@ -23,6 +23,7 @@ import (
 	"easybackup/internal/engine"
 	"easybackup/internal/events"
 	"easybackup/internal/logging"
+	"easybackup/internal/repository"
 	"easybackup/internal/restic"
 	"easybackup/internal/secrets"
 	"easybackup/internal/storage"
@@ -75,7 +76,8 @@ func newTestServer(t *testing.T, trusted ...netip.Prefix) *testServer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stopEngine(); eng.Wait() })
-	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Engine: eng, Events: broker, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
+	repos := repository.NewService(d, box, &logging.Secrets{}, st, eng, broker, quiet)
+	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Repos: repos, Engine: eng, Events: broker, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
 	return &testServer{s: s, engine: eng, h: NewRouter(s, trusted), code: code}
 }
 
@@ -423,5 +425,31 @@ func TestRunsAPIAndEvents(t *testing.T) {
 	anon.Body.Close()
 	if anon.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("anonymous events: %d", anon.StatusCode)
+	}
+}
+
+func TestRepositoriesAPI(t *testing.T) {
+	ts := newTestServer(t)
+	ts.setup(t)
+	rec := ts.do(http.MethodGet, "/api/v1/repositories/password", "", "")
+	if rec.Code != http.StatusOK || len(rec.Body.String()) < 40 {
+		t.Fatalf("password: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/repositories", "", ""); rec.Code != http.StatusOK || rec.Body.String() != "[]\n" {
+		t.Fatalf("list: %d %q", rec.Code, rec.Body)
+	}
+	// 存储不存在
+	rec = ts.json(http.MethodPost, "/api/v1/repositories/probe", map[string]any{"storageId": uuid.NewString(), "path": "p", "password": "12345678"})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("probe unknown storage: %d %s", rec.Code, rec.Body)
+	}
+	// 导出恢复凭据要先输对管理员密码
+	rec = ts.json(http.MethodPost, "/api/v1/repositories/"+uuid.NewString()+"/recovery-kit", map[string]any{"password": "wrong-pass-1"})
+	if errorCode(t, rec) != "wrong_password" {
+		t.Fatalf("kit with wrong password: %d %s", rec.Code, rec.Body)
+	}
+	rec = ts.json(http.MethodPost, "/api/v1/repositories/"+uuid.NewString()+"/recovery-kit", map[string]any{"password": password})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("kit for unknown repository: %d %s", rec.Code, rec.Body)
 	}
 }

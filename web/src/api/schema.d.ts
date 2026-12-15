@@ -255,6 +255,248 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 运行记录
+         * @description 按排队时间倒序。用 before 翻页：传上一页最后一条的 queuedAt。
+         */
+        get: operations["listRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** 运行详情 */
+        get: operations["getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{id}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 运行日志
+         * @description 纯文本，restic 的错误输出和各步骤的起止，已经过凭据脱敏。offset 是从第几个字节开始读，
+         *     运行中的日志用它增量读取；响应头 X-Log-Size 是文件当前的大小。日志还没有生成时返回空。
+         */
+        get: operations["getRunLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消运行
+         * @description 排队中的直接记为已取消；运行中的通知 restic 停止，结束后记为已取消。已经结束的返回 409 conflict。
+         */
+        post: operations["cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 仓库列表 */
+        get: operations["listRepositories"];
+        put?: never;
+        /**
+         * 新建仓库（初始化或连接已有的仓库）
+         * @description 先执行 restic cat config（docs/03 §3.1）：路径下没有仓库时初始化（created 为 true）；已有仓库且密码正确时连接。
+         *     已有仓库但密码不对返回 400 repository_wrong_password；连不上返回 502 repository_unreachable，
+         *     details.message 是 restic 的报错。名称重复 409 repository_name_taken，同一个存储路径已添加过 409 repository_path_taken。
+         *     selftest 为 true（默认）时同时把自检放进队列，selftestRunId 是那次运行的 ID。
+         */
+        post: operations["createRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 检查一个存储路径下有没有仓库
+         * @description 同步执行，最长 30 秒。连不上也是 200，state 为 error，原因在 message 里。
+         */
+        post: operations["probeRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 生成一个仓库密码
+         * @description 32 个随机字符（docs/03 §3.1）。不保存，新建仓库时由界面填进表单。
+         */
+        get: operations["generateRepositoryPassword"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** 仓库详情 */
+        get: operations["getRepository"];
+        /**
+         * 修改仓库的名称、选项和维护计划
+         * @description 存储、路径和密码不能改。
+         */
+        put: operations["updateRepository"];
+        post?: never;
+        /**
+         * 删除仓库
+         * @description 只删除 EasyBackup 里的记录和本地缓存，不动远端的数据（docs/03 §3.5）。
+         */
+        delete: operations["deleteRepository"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/selftest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 自检
+         * @description 放进队列，立即返回运行记录。备份一个 1 MiB 的随机文件、恢复后比对、删除（docs/03 §3.3）。
+         */
+        post: operations["selftestRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 刷新仓库统计
+         * @description 在后台执行 restic stats，完成后推送 repository.updated。
+         */
+        post: operations["refreshRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/recovery-kit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 下载恢复凭据
+         * @description 要再输一次管理员密码（docs/03 §9），输错返回 400 wrong_password，计入登录限速。
+         *     内容是纯文本：仓库地址和密码、存储连接信息、用原版 restic 恢复的命令（docs/03 §3.4）。服务端不保留副本。
+         */
+        post: operations["getRecoveryKit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -426,6 +668,127 @@ export interface components {
             message: string;
             /** Format: int64 */
             durationMs: number;
+        };
+        /** @enum {string} */
+        RunKind: "backup" | "restore" | "prune" | "check" | "selftest";
+        /** @enum {string} */
+        RunStatus: "queued" | "running" | "success" | "warning" | "failed" | "cancelled" | "interrupted";
+        Run: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["RunKind"];
+            /** @enum {string} */
+            trigger: "schedule" | "manual";
+            planId?: string;
+            repositoryId?: string;
+            /** @description 一次任务运行备份到多个目标时，各目标的记录用它关联 */
+            groupId?: string;
+            status: components["schemas"]["RunStatus"];
+            /** Format: date-time */
+            queuedAt: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            snapshotId?: string;
+            /** @description 各类操作自己的汇总。selftest 是各步骤的结果（SelftestSummary） */
+            summary: {
+                [key: string]: unknown;
+            };
+            /** @description 失败的原因，restic 的报错原样放在这里 */
+            error?: string;
+        };
+        /** @description 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值 */
+        RepositoryOptions: {
+            limitUploadKiB?: number;
+            limitDownloadKiB?: number;
+            connections?: number;
+            packSizeMiB?: number;
+        };
+        RepositoryStats: {
+            /**
+             * Format: int64
+             * @description 仓库占用的空间（压缩后）
+             */
+            totalSize: number;
+            /** Format: int64 */
+            totalUncompressedSize: number;
+            /** Format: int64 */
+            snapshotsCount: number;
+        };
+        Repository: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            storageId: string;
+            storageName: string;
+            storageType: components["schemas"]["StorageType"];
+            /** @description 存储的基础路径下的仓库路径 */
+            path: string;
+            /** @description restic 的仓库地址，例如 s3:https://.../bucket/path 或 rclone:eb:path */
+            url: string;
+            resticId?: string;
+            options: components["schemas"]["RepositoryOptions"];
+            pruneCron: string;
+            checkCron: string;
+            checkReadPercent: number;
+            stats?: components["schemas"]["RepositoryStats"];
+            /** Format: date-time */
+            statsAt?: string;
+            /** Format: date-time */
+            lastCheckAt?: string;
+            lastCheckStatus?: string;
+            /**
+             * Format: date-time
+             * @description 最近一次下载恢复凭据的时间；没有下载过时界面上提示
+             */
+            kitDownloadedAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        RepositoryProbeInput: {
+            /** Format: uuid */
+            storageId: string;
+            path: string;
+            password: string;
+        };
+        RepositoryProbe: {
+            /**
+             * @description empty 是这里还没有仓库，可以初始化；existing 是已有仓库且密码正确
+             * @enum {string}
+             */
+            state: "empty" | "existing" | "wrong_password" | "error";
+            message?: string;
+            url: string;
+            defaults: components["schemas"]["RepositoryOptions"];
+        };
+        RepositoryCreateInput: {
+            name: string;
+            /** Format: uuid */
+            storageId: string;
+            path: string;
+            /** @description 至少 8 位。丢失后数据无法恢复 */
+            password: string;
+            options?: components["schemas"]["RepositoryOptions"];
+            /** @default true */
+            selftest: boolean;
+        };
+        RepositoryCreated: {
+            repository: components["schemas"]["Repository"];
+            /** @description true 是新初始化的仓库，false 是连接了已有的仓库 */
+            created: boolean;
+            /** Format: uuid */
+            selftestRunId?: string;
+        };
+        RepositoryUpdateInput: {
+            name: string;
+            options: components["schemas"]["RepositoryOptions"];
+            pruneCron: string;
+            checkCron: string;
+            checkReadPercent: number;
         };
         User: {
             /** Format: uuid */
@@ -810,6 +1173,344 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TestResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRuns: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["RunKind"];
+                status?: components["schemas"]["RunStatus"];
+                repositoryId?: string;
+                planId?: string;
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 运行记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 运行记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRunLog: {
+        parameters: {
+            query?: {
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 日志内容 */
+            200: {
+                headers: {
+                    "X-Log-Size"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已请求取消 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRepositories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全部仓库，按名称排序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Repository"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepositoryCreateInput"];
+            };
+        };
+        responses: {
+            /** @description 新建的仓库 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    probeRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepositoryProbeInput"];
+            };
+        };
+        responses: {
+            /** @description 检查结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryProbe"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    generateRepositoryPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 密码 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        password: string;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 仓库 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Repository"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepositoryUpdateInput"];
+            };
+        };
+        responses: {
+            /** @description 修改后的仓库 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Repository"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    selftestRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已放进队列 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已开始 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRecoveryKit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description 管理员密码 */
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 恢复凭据 */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             default: components["responses"]["Error"];

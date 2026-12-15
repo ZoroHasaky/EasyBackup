@@ -26,8 +26,9 @@ for t in "${targets[@]}"; do
       [[ -z "$unformatted" ]] || { echo "gofmt: $unformatted"; exit 1; }
       go vet ./...
       # -race 需要 cgo，Windows 上通常没有 C 编译器。-short 跳过要等超时的慢测试；
-      # 连测试端点的集成测试在端点没起来时自动跳过（bash dev/endpoints.sh start）
-      if [[ "$(go env CGO_ENABLED)" == "1" ]]; then go test -short -race ./...; else go test -short ./...; fi
+      # 连测试端点的集成测试在端点没起来时自动跳过（bash dev/endpoints.sh start）。-p 1 让各包依次运行：
+      # 几个包的集成测试同时打本机的 rclone serve webdav 时偶尔超时
+      if [[ "$(go env CGO_ENABLED)" == "1" ]]; then go test -short -race -p 1 ./...; else go test -short -p 1 ./...; fi
       ;;
     web)
       cd "$root/web"

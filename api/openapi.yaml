@@ -24,6 +24,8 @@ tags:
     description: 登录、会话和当前用户
   - name: storages
     description: 存储（docs/03 §2）
+  - name: repositories
+    description: 仓库（docs/03 §3）
   - name: runs
     description: 运行记录（docs/03 §11）
   - name: events
@@ -410,6 +412,197 @@ paths:
           description: 已请求取消
         default:
           $ref: "#/components/responses/Error"
+  /repositories:
+    get:
+      tags: [repositories]
+      operationId: listRepositories
+      summary: 仓库列表
+      responses:
+        "200":
+          description: 全部仓库，按名称排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Repository"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [repositories]
+      operationId: createRepository
+      summary: 新建仓库（初始化或连接已有的仓库）
+      description: |
+        先执行 restic cat config（docs/03 §3.1）：路径下没有仓库时初始化（created 为 true）；已有仓库且密码正确时连接。
+        已有仓库但密码不对返回 400 repository_wrong_password；连不上返回 502 repository_unreachable，
+        details.message 是 restic 的报错。名称重复 409 repository_name_taken，同一个存储路径已添加过 409 repository_path_taken。
+        selftest 为 true（默认）时同时把自检放进队列，selftestRunId 是那次运行的 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepositoryCreateInput"
+      responses:
+        "201":
+          description: 新建的仓库
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoryCreated"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/probe:
+    post:
+      tags: [repositories]
+      operationId: probeRepository
+      summary: 检查一个存储路径下有没有仓库
+      description: 同步执行，最长 30 秒。连不上也是 200，state 为 error，原因在 message 里。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepositoryProbeInput"
+      responses:
+        "200":
+          description: 检查结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoryProbe"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/password:
+    get:
+      tags: [repositories]
+      operationId: generateRepositoryPassword
+      summary: 生成一个仓库密码
+      description: 32 个随机字符（docs/03 §3.1）。不保存，新建仓库时由界面填进表单。
+      responses:
+        "200":
+          description: 密码
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [password]
+                properties:
+                  password:
+                    type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [repositories]
+      operationId: getRepository
+      summary: 仓库详情
+      responses:
+        "200":
+          description: 仓库
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Repository"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [repositories]
+      operationId: updateRepository
+      summary: 修改仓库的名称、选项和维护计划
+      description: 存储、路径和密码不能改。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepositoryUpdateInput"
+      responses:
+        "200":
+          description: 修改后的仓库
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Repository"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [repositories]
+      operationId: deleteRepository
+      summary: 删除仓库
+      description: 只删除 EasyBackup 里的记录和本地缓存，不动远端的数据（docs/03 §3.5）。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/selftest:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: selftestRepository
+      summary: 自检
+      description: 放进队列，立即返回运行记录。备份一个 1 MiB 的随机文件、恢复后比对、删除（docs/03 §3.3）。
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/refresh:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: refreshRepository
+      summary: 刷新仓库统计
+      description: 在后台执行 restic stats，完成后推送 repository.updated。
+      responses:
+        "202":
+          description: 已开始
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/recovery-kit:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: getRecoveryKit
+      summary: 下载恢复凭据
+      description: |
+        要再输一次管理员密码（docs/03 §9），输错返回 400 wrong_password，计入登录限速。
+        内容是纯文本：仓库地址和密码、存储连接信息、用原版 restic 恢复的命令（docs/03 §3.4）。服务端不保留副本。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  maxLength: 256
+                  description: 管理员密码
+      responses:
+        "200":
+          description: 恢复凭据
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/plain:
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/Error"
 components:
   parameters:
     Id:
@@ -722,6 +915,170 @@ components:
         error:
           type: string
           description: 失败的原因，restic 的报错原样放在这里
+    RepositoryOptions:
+      type: object
+      description: 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值
+      properties:
+        limitUploadKiB:
+          type: integer
+          minimum: 0
+        limitDownloadKiB:
+          type: integer
+          minimum: 0
+        connections:
+          type: integer
+          minimum: 0
+          maximum: 64
+        packSizeMiB:
+          type: integer
+          minimum: 0
+          maximum: 128
+    RepositoryStats:
+      type: object
+      required: [totalSize, totalUncompressedSize, snapshotsCount]
+      properties:
+        totalSize:
+          type: integer
+          format: int64
+          description: 仓库占用的空间（压缩后）
+        totalUncompressedSize:
+          type: integer
+          format: int64
+        snapshotsCount:
+          type: integer
+          format: int64
+    Repository:
+      type: object
+      required: [id, name, storageId, storageName, storageType, path, url, options, pruneCron, checkCron, checkReadPercent, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        storageId:
+          type: string
+          format: uuid
+        storageName:
+          type: string
+        storageType:
+          $ref: "#/components/schemas/StorageType"
+        path:
+          type: string
+          description: 存储的基础路径下的仓库路径
+        url:
+          type: string
+          description: restic 的仓库地址，例如 s3:https://.../bucket/path 或 rclone:eb:path
+        resticId:
+          type: string
+        options:
+          $ref: "#/components/schemas/RepositoryOptions"
+        pruneCron:
+          type: string
+        checkCron:
+          type: string
+        checkReadPercent:
+          type: integer
+        stats:
+          $ref: "#/components/schemas/RepositoryStats"
+        statsAt:
+          type: string
+          format: date-time
+        lastCheckAt:
+          type: string
+          format: date-time
+        lastCheckStatus:
+          type: string
+        kitDownloadedAt:
+          type: string
+          format: date-time
+          description: 最近一次下载恢复凭据的时间；没有下载过时界面上提示
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    RepositoryProbeInput:
+      type: object
+      required: [storageId, path, password]
+      properties:
+        storageId:
+          type: string
+          format: uuid
+        path:
+          type: string
+          maxLength: 512
+        password:
+          type: string
+          maxLength: 256
+    RepositoryProbe:
+      type: object
+      required: [state, url, defaults]
+      properties:
+        state:
+          type: string
+          enum: [empty, existing, wrong_password, error]
+          description: empty 是这里还没有仓库，可以初始化；existing 是已有仓库且密码正确
+        message:
+          type: string
+        url:
+          type: string
+        defaults:
+          $ref: "#/components/schemas/RepositoryOptions"
+    RepositoryCreateInput:
+      type: object
+      required: [name, storageId, path, password]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        storageId:
+          type: string
+          format: uuid
+        path:
+          type: string
+          maxLength: 512
+        password:
+          type: string
+          maxLength: 256
+          description: 至少 8 位。丢失后数据无法恢复
+        options:
+          $ref: "#/components/schemas/RepositoryOptions"
+        selftest:
+          type: boolean
+          default: true
+    RepositoryCreated:
+      type: object
+      required: [repository, created]
+      properties:
+        repository:
+          $ref: "#/components/schemas/Repository"
+        created:
+          type: boolean
+          description: true 是新初始化的仓库，false 是连接了已有的仓库
+        selftestRunId:
+          type: string
+          format: uuid
+    RepositoryUpdateInput:
+      type: object
+      required: [name, options, pruneCron, checkCron, checkReadPercent]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        options:
+          $ref: "#/components/schemas/RepositoryOptions"
+        pruneCron:
+          type: string
+          maxLength: 128
+        checkCron:
+          type: string
+          maxLength: 128
+        checkReadPercent:
+          type: integer
+          minimum: 0
+          maximum: 100
     User:
       type: object
       required: [id, username]

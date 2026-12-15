@@ -16,6 +16,30 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for RepositoryProbeState.
+const (
+	RepositoryProbeStateEmpty         RepositoryProbeState = "empty"
+	RepositoryProbeStateError         RepositoryProbeState = "error"
+	RepositoryProbeStateExisting      RepositoryProbeState = "existing"
+	RepositoryProbeStateWrongPassword RepositoryProbeState = "wrong_password"
+)
+
+// Valid indicates whether the value is a known member of the RepositoryProbeState enum.
+func (e RepositoryProbeState) Valid() bool {
+	switch e {
+	case RepositoryProbeStateEmpty:
+		return true
+	case RepositoryProbeStateError:
+		return true
+	case RepositoryProbeStateExisting:
+		return true
+	case RepositoryProbeStateWrongPassword:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunTrigger.
 const (
 	Manual   RunTrigger = "manual"
@@ -253,6 +277,110 @@ type MountedDir struct {
 
 	// ReadOnly 是否只读挂载（只在 Linux 上能判断，其他平台为 false）
 	ReadOnly bool `json:"readOnly"`
+}
+
+// Repository defines model for Repository.
+type Repository struct {
+	CheckCron        string             `json:"checkCron"`
+	CheckReadPercent int                `json:"checkReadPercent"`
+	CreatedAt        time.Time          `json:"createdAt"`
+	Id               openapi_types.UUID `json:"id"`
+
+	// KitDownloadedAt 最近一次下载恢复凭据的时间；没有下载过时界面上提示
+	KitDownloadedAt *time.Time `json:"kitDownloadedAt,omitempty"`
+	LastCheckAt     *time.Time `json:"lastCheckAt,omitempty"`
+	LastCheckStatus *string    `json:"lastCheckStatus,omitempty"`
+	Name            string     `json:"name"`
+
+	// Options 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值
+	Options RepositoryOptions `json:"options"`
+
+	// Path 存储的基础路径下的仓库路径
+	Path        string             `json:"path"`
+	PruneCron   string             `json:"pruneCron"`
+	ResticId    *string            `json:"resticId,omitempty"`
+	Stats       *RepositoryStats   `json:"stats,omitempty"`
+	StatsAt     *time.Time         `json:"statsAt,omitempty"`
+	StorageId   openapi_types.UUID `json:"storageId"`
+	StorageName string             `json:"storageName"`
+
+	// StorageType s3 走 restic 原生的 S3 后端；其余走 rclone 后端（docs/03 §2.1）
+	StorageType StorageType `json:"storageType"`
+	UpdatedAt   time.Time   `json:"updatedAt"`
+
+	// Url restic 的仓库地址，例如 s3:https://.../bucket/path 或 rclone:eb:path
+	Url string `json:"url"`
+}
+
+// RepositoryCreateInput defines model for RepositoryCreateInput.
+type RepositoryCreateInput struct {
+	Name string `json:"name"`
+
+	// Options 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值
+	Options *RepositoryOptions `json:"options,omitempty"`
+
+	// Password 至少 8 位。丢失后数据无法恢复
+	Password  string             `json:"password"`
+	Path      string             `json:"path"`
+	Selftest  *bool              `json:"selftest,omitempty"`
+	StorageId openapi_types.UUID `json:"storageId"`
+}
+
+// RepositoryCreated defines model for RepositoryCreated.
+type RepositoryCreated struct {
+	// Created true 是新初始化的仓库，false 是连接了已有的仓库
+	Created       bool                `json:"created"`
+	Repository    Repository          `json:"repository"`
+	SelftestRunId *openapi_types.UUID `json:"selftestRunId,omitempty"`
+}
+
+// RepositoryOptions 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值
+type RepositoryOptions struct {
+	Connections      *int `json:"connections,omitempty"`
+	LimitDownloadKiB *int `json:"limitDownloadKiB,omitempty"`
+	LimitUploadKiB   *int `json:"limitUploadKiB,omitempty"`
+	PackSizeMiB      *int `json:"packSizeMiB,omitempty"`
+}
+
+// RepositoryProbe defines model for RepositoryProbe.
+type RepositoryProbe struct {
+	// Defaults 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值
+	Defaults RepositoryOptions `json:"defaults"`
+	Message  *string           `json:"message,omitempty"`
+
+	// State empty 是这里还没有仓库，可以初始化；existing 是已有仓库且密码正确
+	State RepositoryProbeState `json:"state"`
+	Url   string               `json:"url"`
+}
+
+// RepositoryProbeState empty 是这里还没有仓库，可以初始化；existing 是已有仓库且密码正确
+type RepositoryProbeState string
+
+// RepositoryProbeInput defines model for RepositoryProbeInput.
+type RepositoryProbeInput struct {
+	Password  string             `json:"password"`
+	Path      string             `json:"path"`
+	StorageId openapi_types.UUID `json:"storageId"`
+}
+
+// RepositoryStats defines model for RepositoryStats.
+type RepositoryStats struct {
+	SnapshotsCount int64 `json:"snapshotsCount"`
+
+	// TotalSize 仓库占用的空间（压缩后）
+	TotalSize             int64 `json:"totalSize"`
+	TotalUncompressedSize int64 `json:"totalUncompressedSize"`
+}
+
+// RepositoryUpdateInput defines model for RepositoryUpdateInput.
+type RepositoryUpdateInput struct {
+	CheckCron        string `json:"checkCron"`
+	CheckReadPercent int    `json:"checkReadPercent"`
+	Name             string `json:"name"`
+
+	// Options 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值
+	Options   RepositoryOptions `json:"options"`
+	PruneCron string            `json:"pruneCron"`
 }
 
 // Run defines model for Run.
@@ -499,6 +627,12 @@ type Id = openapi_types.UUID
 // Error defines model for Error.
 type Error = ErrorResponse
 
+// GetRecoveryKitJSONBody defines body for GetRecoveryKit for application/json ContentType.
+type GetRecoveryKitJSONBody struct {
+	// Password 管理员密码
+	Password string `json:"password"`
+}
+
 // ListRunsParams defines parameters for ListRuns.
 type ListRunsParams struct {
 	Kind         *RunKind            `form:"kind,omitempty" json:"kind,omitempty"`
@@ -519,6 +653,18 @@ type LoginJSONRequestBody = LoginInput
 
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = ChangePasswordInput
+
+// CreateRepositoryJSONRequestBody defines body for CreateRepository for application/json ContentType.
+type CreateRepositoryJSONRequestBody = RepositoryCreateInput
+
+// ProbeRepositoryJSONRequestBody defines body for ProbeRepository for application/json ContentType.
+type ProbeRepositoryJSONRequestBody = RepositoryProbeInput
+
+// UpdateRepositoryJSONRequestBody defines body for UpdateRepository for application/json ContentType.
+type UpdateRepositoryJSONRequestBody = RepositoryUpdateInput
+
+// GetRecoveryKitJSONRequestBody defines body for GetRecoveryKit for application/json ContentType.
+type GetRecoveryKitJSONRequestBody GetRecoveryKitJSONBody
 
 // SetupJSONRequestBody defines body for Setup for application/json ContentType.
 type SetupJSONRequestBody = SetupInput
@@ -549,6 +695,36 @@ type ServerInterface interface {
 	// ChangePassword 修改密码
 	// (PUT /me/password)
 	ChangePassword(w http.ResponseWriter, r *http.Request)
+	// ListRepositories 仓库列表
+	// (GET /repositories)
+	ListRepositories(w http.ResponseWriter, r *http.Request)
+	// CreateRepository 新建仓库（初始化或连接已有的仓库）
+	// (POST /repositories)
+	CreateRepository(w http.ResponseWriter, r *http.Request)
+	// GenerateRepositoryPassword 生成一个仓库密码
+	// (GET /repositories/password)
+	GenerateRepositoryPassword(w http.ResponseWriter, r *http.Request)
+	// ProbeRepository 检查一个存储路径下有没有仓库
+	// (POST /repositories/probe)
+	ProbeRepository(w http.ResponseWriter, r *http.Request)
+	// DeleteRepository 删除仓库
+	// (DELETE /repositories/{id})
+	DeleteRepository(w http.ResponseWriter, r *http.Request, id Id)
+	// GetRepository 仓库详情
+	// (GET /repositories/{id})
+	GetRepository(w http.ResponseWriter, r *http.Request, id Id)
+	// UpdateRepository 修改仓库的名称、选项和维护计划
+	// (PUT /repositories/{id})
+	UpdateRepository(w http.ResponseWriter, r *http.Request, id Id)
+	// GetRecoveryKit 下载恢复凭据
+	// (POST /repositories/{id}/recovery-kit)
+	GetRecoveryKit(w http.ResponseWriter, r *http.Request, id Id)
+	// RefreshRepository 刷新仓库统计
+	// (POST /repositories/{id}/refresh)
+	RefreshRepository(w http.ResponseWriter, r *http.Request, id Id)
+	// SelftestRepository 自检
+	// (POST /repositories/{id}/selftest)
+	SelftestRepository(w http.ResponseWriter, r *http.Request, id Id)
 	// ListRuns 运行记录
 	// (GET /runs)
 	ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams)
@@ -620,6 +796,66 @@ func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
 // ChangePassword 修改密码
 // (PUT /me/password)
 func (_ Unimplemented) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListRepositories 仓库列表
+// (GET /repositories)
+func (_ Unimplemented) ListRepositories(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateRepository 新建仓库（初始化或连接已有的仓库）
+// (POST /repositories)
+func (_ Unimplemented) CreateRepository(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GenerateRepositoryPassword 生成一个仓库密码
+// (GET /repositories/password)
+func (_ Unimplemented) GenerateRepositoryPassword(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ProbeRepository 检查一个存储路径下有没有仓库
+// (POST /repositories/probe)
+func (_ Unimplemented) ProbeRepository(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteRepository 删除仓库
+// (DELETE /repositories/{id})
+func (_ Unimplemented) DeleteRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetRepository 仓库详情
+// (GET /repositories/{id})
+func (_ Unimplemented) GetRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateRepository 修改仓库的名称、选项和维护计划
+// (PUT /repositories/{id})
+func (_ Unimplemented) UpdateRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetRecoveryKit 下载恢复凭据
+// (POST /repositories/{id}/recovery-kit)
+func (_ Unimplemented) GetRecoveryKit(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RefreshRepository 刷新仓库统计
+// (POST /repositories/{id}/refresh)
+func (_ Unimplemented) RefreshRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SelftestRepository 自检
+// (POST /repositories/{id}/selftest)
+func (_ Unimplemented) SelftestRepository(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -769,6 +1005,218 @@ func (siw *ServerInterfaceWrapper) ChangePassword(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ChangePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRepositories operation middleware
+func (siw *ServerInterfaceWrapper) ListRepositories(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRepositories(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateRepository operation middleware
+func (siw *ServerInterfaceWrapper) CreateRepository(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateRepository(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GenerateRepositoryPassword operation middleware
+func (siw *ServerInterfaceWrapper) GenerateRepositoryPassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GenerateRepositoryPassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ProbeRepository operation middleware
+func (siw *ServerInterfaceWrapper) ProbeRepository(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ProbeRepository(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteRepository operation middleware
+func (siw *ServerInterfaceWrapper) DeleteRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteRepository(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRepository operation middleware
+func (siw *ServerInterfaceWrapper) GetRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRepository(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateRepository operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRepository(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRecoveryKit operation middleware
+func (siw *ServerInterfaceWrapper) GetRecoveryKit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRecoveryKit(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshRepository operation middleware
+func (siw *ServerInterfaceWrapper) RefreshRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshRepository(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SelftestRepository operation middleware
+func (siw *ServerInterfaceWrapper) SelftestRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SelftestRepository(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1343,6 +1791,36 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/runs/{id}/cancel", wrapper.CancelRun)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/repositories", wrapper.ListRepositories)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories", wrapper.CreateRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/probe", wrapper.ProbeRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/repositories/password", wrapper.GenerateRepositoryPassword)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/repositories/{id}", wrapper.DeleteRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/repositories/{id}", wrapper.GetRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/repositories/{id}", wrapper.UpdateRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/{id}/selftest", wrapper.SelftestRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/{id}/refresh", wrapper.RefreshRepository)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/{id}/recovery-kit", wrapper.GetRecoveryKit)
+	})
 
 	return r
 }
@@ -1480,6 +1958,399 @@ type ChangePassworddefaultJSONResponse struct {
 }
 
 func (response ChangePassworddefaultJSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRepositoriesRequestObject struct {
+}
+
+type ListRepositoriesResponseObject interface {
+	VisitListRepositoriesResponse(w http.ResponseWriter) error
+}
+
+type ListRepositories200JSONResponse []Repository
+
+func (response ListRepositories200JSONResponse) VisitListRepositoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRepositoriesdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListRepositoriesdefaultJSONResponse) VisitListRepositoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRepositoryRequestObject struct {
+	Body *CreateRepositoryJSONRequestBody
+}
+
+type CreateRepositoryResponseObject interface {
+	VisitCreateRepositoryResponse(w http.ResponseWriter) error
+}
+
+type CreateRepository201JSONResponse RepositoryCreated
+
+func (response CreateRepository201JSONResponse) VisitCreateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CreateRepositorydefaultJSONResponse) VisitCreateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GenerateRepositoryPasswordRequestObject struct {
+}
+
+type GenerateRepositoryPasswordResponseObject interface {
+	VisitGenerateRepositoryPasswordResponse(w http.ResponseWriter) error
+}
+
+type GenerateRepositoryPassword200JSONResponse struct {
+	Password string `json:"password"`
+}
+
+func (response GenerateRepositoryPassword200JSONResponse) VisitGenerateRepositoryPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GenerateRepositoryPassworddefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GenerateRepositoryPassworddefaultJSONResponse) VisitGenerateRepositoryPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ProbeRepositoryRequestObject struct {
+	Body *ProbeRepositoryJSONRequestBody
+}
+
+type ProbeRepositoryResponseObject interface {
+	VisitProbeRepositoryResponse(w http.ResponseWriter) error
+}
+
+type ProbeRepository200JSONResponse RepositoryProbe
+
+func (response ProbeRepository200JSONResponse) VisitProbeRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ProbeRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ProbeRepositorydefaultJSONResponse) VisitProbeRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteRepositoryRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeleteRepositoryResponseObject interface {
+	VisitDeleteRepositoryResponse(w http.ResponseWriter) error
+}
+
+type DeleteRepository204Response struct {
+}
+
+func (response DeleteRepository204Response) VisitDeleteRepositoryResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DeleteRepositorydefaultJSONResponse) VisitDeleteRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRepositoryRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetRepositoryResponseObject interface {
+	VisitGetRepositoryResponse(w http.ResponseWriter) error
+}
+
+type GetRepository200JSONResponse Repository
+
+func (response GetRepository200JSONResponse) VisitGetRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetRepositorydefaultJSONResponse) VisitGetRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRepositoryRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdateRepositoryJSONRequestBody
+}
+
+type UpdateRepositoryResponseObject interface {
+	VisitUpdateRepositoryResponse(w http.ResponseWriter) error
+}
+
+type UpdateRepository200JSONResponse Repository
+
+func (response UpdateRepository200JSONResponse) VisitUpdateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response UpdateRepositorydefaultJSONResponse) VisitUpdateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRecoveryKitRequestObject struct {
+	Id   Id `json:"id"`
+	Body *GetRecoveryKitJSONRequestBody
+}
+
+type GetRecoveryKitResponseObject interface {
+	VisitGetRecoveryKitResponse(w http.ResponseWriter) error
+}
+
+type GetRecoveryKit200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type GetRecoveryKit200TextResponse struct {
+	Body    string
+	Headers GetRecoveryKit200ResponseHeaders
+}
+
+func (response GetRecoveryKit200TextResponse) VisitGetRecoveryKitResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/plain")
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	_, err := w.Write([]byte(fmt.Sprint(response.Body)))
+	return err
+}
+
+type GetRecoveryKitdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetRecoveryKitdefaultJSONResponse) VisitGetRecoveryKitResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshRepositoryRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type RefreshRepositoryResponseObject interface {
+	VisitRefreshRepositoryResponse(w http.ResponseWriter) error
+}
+
+type RefreshRepository202Response struct {
+}
+
+func (response RefreshRepository202Response) VisitRefreshRepositoryResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type RefreshRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RefreshRepositorydefaultJSONResponse) VisitRefreshRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelftestRepositoryRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type SelftestRepositoryResponseObject interface {
+	VisitSelftestRepositoryResponse(w http.ResponseWriter) error
+}
+
+type SelftestRepository202JSONResponse Run
+
+func (response SelftestRepository202JSONResponse) VisitSelftestRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelftestRepositorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SelftestRepositorydefaultJSONResponse) VisitSelftestRepositoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2084,6 +2955,36 @@ type StrictServerInterface interface {
 	// ChangePassword 修改密码
 	// (PUT /me/password)
 	ChangePassword(ctx context.Context, request ChangePasswordRequestObject) (ChangePasswordResponseObject, error)
+	// ListRepositories 仓库列表
+	// (GET /repositories)
+	ListRepositories(ctx context.Context, request ListRepositoriesRequestObject) (ListRepositoriesResponseObject, error)
+	// CreateRepository 新建仓库（初始化或连接已有的仓库）
+	// (POST /repositories)
+	CreateRepository(ctx context.Context, request CreateRepositoryRequestObject) (CreateRepositoryResponseObject, error)
+	// GenerateRepositoryPassword 生成一个仓库密码
+	// (GET /repositories/password)
+	GenerateRepositoryPassword(ctx context.Context, request GenerateRepositoryPasswordRequestObject) (GenerateRepositoryPasswordResponseObject, error)
+	// ProbeRepository 检查一个存储路径下有没有仓库
+	// (POST /repositories/probe)
+	ProbeRepository(ctx context.Context, request ProbeRepositoryRequestObject) (ProbeRepositoryResponseObject, error)
+	// DeleteRepository 删除仓库
+	// (DELETE /repositories/{id})
+	DeleteRepository(ctx context.Context, request DeleteRepositoryRequestObject) (DeleteRepositoryResponseObject, error)
+	// GetRepository 仓库详情
+	// (GET /repositories/{id})
+	GetRepository(ctx context.Context, request GetRepositoryRequestObject) (GetRepositoryResponseObject, error)
+	// UpdateRepository 修改仓库的名称、选项和维护计划
+	// (PUT /repositories/{id})
+	UpdateRepository(ctx context.Context, request UpdateRepositoryRequestObject) (UpdateRepositoryResponseObject, error)
+	// GetRecoveryKit 下载恢复凭据
+	// (POST /repositories/{id}/recovery-kit)
+	GetRecoveryKit(ctx context.Context, request GetRecoveryKitRequestObject) (GetRecoveryKitResponseObject, error)
+	// RefreshRepository 刷新仓库统计
+	// (POST /repositories/{id}/refresh)
+	RefreshRepository(ctx context.Context, request RefreshRepositoryRequestObject) (RefreshRepositoryResponseObject, error)
+	// SelftestRepository 自检
+	// (POST /repositories/{id}/selftest)
+	SelftestRepository(ctx context.Context, request SelftestRepositoryRequestObject) (SelftestRepositoryResponseObject, error)
 	// ListRuns 运行记录
 	// (GET /runs)
 	ListRuns(ctx context.Context, request ListRunsRequestObject) (ListRunsResponseObject, error)
@@ -2276,6 +3177,286 @@ func (sh *strictHandler) ChangePassword(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ChangePasswordResponseObject); ok {
 		if err := validResponse.VisitChangePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRepositories operation middleware
+func (sh *strictHandler) ListRepositories(w http.ResponseWriter, r *http.Request) {
+	var request ListRepositoriesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListRepositories(ctx, request.(ListRepositoriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRepositories")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRepositoriesResponseObject); ok {
+		if err := validResponse.VisitListRepositoriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateRepository operation middleware
+func (sh *strictHandler) CreateRepository(w http.ResponseWriter, r *http.Request) {
+	var request CreateRepositoryRequestObject
+
+	var body CreateRepositoryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateRepository(ctx, request.(CreateRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateRepositoryResponseObject); ok {
+		if err := validResponse.VisitCreateRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GenerateRepositoryPassword operation middleware
+func (sh *strictHandler) GenerateRepositoryPassword(w http.ResponseWriter, r *http.Request) {
+	var request GenerateRepositoryPasswordRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GenerateRepositoryPassword(ctx, request.(GenerateRepositoryPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GenerateRepositoryPassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GenerateRepositoryPasswordResponseObject); ok {
+		if err := validResponse.VisitGenerateRepositoryPasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ProbeRepository operation middleware
+func (sh *strictHandler) ProbeRepository(w http.ResponseWriter, r *http.Request) {
+	var request ProbeRepositoryRequestObject
+
+	var body ProbeRepositoryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ProbeRepository(ctx, request.(ProbeRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ProbeRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ProbeRepositoryResponseObject); ok {
+		if err := validResponse.VisitProbeRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteRepository operation middleware
+func (sh *strictHandler) DeleteRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeleteRepositoryRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteRepository(ctx, request.(DeleteRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteRepositoryResponseObject); ok {
+		if err := validResponse.VisitDeleteRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRepository operation middleware
+func (sh *strictHandler) GetRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetRepositoryRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetRepository(ctx, request.(GetRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRepositoryResponseObject); ok {
+		if err := validResponse.VisitGetRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateRepository operation middleware
+func (sh *strictHandler) UpdateRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdateRepositoryRequestObject
+
+	request.Id = id
+
+	var body UpdateRepositoryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateRepository(ctx, request.(UpdateRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateRepositoryResponseObject); ok {
+		if err := validResponse.VisitUpdateRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRecoveryKit operation middleware
+func (sh *strictHandler) GetRecoveryKit(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetRecoveryKitRequestObject
+
+	request.Id = id
+
+	var body GetRecoveryKitJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetRecoveryKit(ctx, request.(GetRecoveryKitRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRecoveryKit")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRecoveryKitResponseObject); ok {
+		if err := validResponse.VisitGetRecoveryKitResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RefreshRepository operation middleware
+func (sh *strictHandler) RefreshRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RefreshRepositoryRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RefreshRepository(ctx, request.(RefreshRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RefreshRepositoryResponseObject); ok {
+		if err := validResponse.VisitRefreshRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SelftestRepository operation middleware
+func (sh *strictHandler) SelftestRepository(w http.ResponseWriter, r *http.Request, id Id) {
+	var request SelftestRepositoryRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SelftestRepository(ctx, request.(SelftestRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SelftestRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SelftestRepositoryResponseObject); ok {
+		if err := validResponse.VisitSelftestRepositoryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

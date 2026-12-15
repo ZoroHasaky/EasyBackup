@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"easybackup/internal/events"
 	"easybackup/internal/httpapi"
 	"easybackup/internal/logging"
+	"easybackup/internal/repository"
 	"easybackup/internal/restic"
 	"easybackup/internal/secrets"
 	"easybackup/internal/storage"
@@ -136,8 +138,17 @@ func serve() error {
 	// 停止时 ctx 结束，运行中的操作收到取消信号（restic 收到中断信号后释放仓库锁，docs/03 §1.4）
 	defer eng.Wait()
 
+	repos := repository.NewService(database, box, sec, storages, eng, broker, log)
+	repos.InstanceName = func(ctx context.Context) string {
+		name := auth.DefaultInstanceName
+		_ = database.GetSetting(ctx, auth.SettingInstanceName, &name)
+		return name
+	}
+	repos.ResticVersion, repos.RcloneVersion = engineVersion(ctx, cfg.Restic, "version"), engineVersion(ctx, cfg.Rclone, "version")
+	log.Info("engines", "restic", repos.ResticVersion, "rclone", repos.RcloneVersion)
+
 	server := httpapi.NewServer(httpapi.Deps{
-		DB: database, Auth: authSvc, Storages: storages, Engine: eng, Events: broker, Log: log,
+		DB: database, Auth: authSvc, Storages: storages, Repos: repos, Engine: eng, Events: broker, Log: log,
 		SourceRoot: cfg.SourceRoot, RestoreRoot: cfg.RestoreRoot, Timezone: os.Getenv("TZ"),
 	})
 	srv := &http.Server{
@@ -180,6 +191,18 @@ func runDir(dir string, log *slog.Logger) string {
 	fallback := filepath.Join(os.TempDir(), "easybackup-run")
 	log.Warn("run dir is not writable, using fallback", "dir", dir, "fallback", fallback)
 	return fallback
+}
+
+// engineVersion 返回 restic、rclone 的版本（第一行），写进恢复凭据和系统页。找不到时返回原因。
+func engineVersion(ctx context.Context, path, arg string) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, arg).Output() // #nosec G204 -- 固定的 restic、rclone 可执行文件
+	if err != nil {
+		return fmt.Sprintf("%s: %v", filepath.Base(path), err)
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(line)
 }
 
 // checkWritable 在目录中创建再删除一个临时文件。目录不存在时创建它。
