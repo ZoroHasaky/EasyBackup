@@ -14,6 +14,10 @@ import * as prettier from 'prettier'
 
 const NAMES = [
   'add',
+  'chat',
+  'mail',
+  'send',
+  'webhook',
   'arrow_back',
   'backup',
   'brightness_auto',

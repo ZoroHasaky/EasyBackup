@@ -45,20 +45,34 @@ const dialog = ref(false)
 const busy = ref<string>()
 const restoring = ref<Snapshot>()
 
+const channelNames = ref<Record<string, string>>({})
+// 通知：渠道名和事件；已删除的渠道不列出
+const notifySummary = computed(() => {
+  const n = plan.value?.notify
+  const chans = (n?.channels ?? []).map((c) => channelNames.value[c]).filter(Boolean)
+  if (!n || chans.length === 0 || n.events.length === 0) return t('plans.notifyNone')
+  return t('plans.notifySummary', {
+    channels: chans.join('、'),
+    events: n.events.map((e) => t(`planDialog.events.${e}`)).join('、'),
+  })
+})
+
 async function load() {
   loadError.value = ''
   try {
-    const [p, r, s, rs] = await Promise.all([
+    const [p, r, s, rs, ch] = await Promise.all([
       api.GET('/plans/{id}', { params: { path: { id: id.value } } }),
       api.GET('/repositories'),
       api.GET('/plans/{id}/snapshots', { params: { path: { id: id.value } } }),
       api.GET('/runs', { params: { query: { planId: id.value, limit: 40 } } }),
+      api.GET('/notify/channels'),
     ])
     if (p.error || !p.data) throw toApiError(p.error)
     plan.value = p.data
     repositories.value = r.data ?? []
     snapshots.value = s.data ?? []
     runs.value = rs.data ?? []
+    channelNames.value = Object.fromEntries((ch.data ?? []).map((c) => [c.id, c.name]))
     if (!p.data.targets.some((x) => x.repositoryId === target.value))
       target.value = p.data.targets[0]?.repositoryId ?? ''
   } catch (e) {
@@ -290,6 +304,8 @@ function lastLabel(p: Plan): string {
                 </dd>
                 <dt>{{ t('plans.retention') }}</dt>
                 <dd>{{ describeRetention(plan.retention, t) }}</dd>
+                <dt>{{ t('plans.notify') }}</dt>
+                <dd data-test="notify-summary">{{ notifySummary }}</dd>
                 <template
                   v-if="plan.options.excludeCaches || plan.options.oneFileSystem || plan.options.ignoreInode"
                 >

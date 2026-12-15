@@ -15,6 +15,7 @@ import {
 } from 'naive-ui'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import { api, toApiError } from '@/api/client'
 import { errorMessage } from '@/api/errors'
 import type { components } from '@/api/schema'
@@ -23,16 +24,19 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import RoundIconButton from '@/components/ui/RoundIconButton.vue'
 import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import { formatDateTime } from '@/utils/format'
+import { CHANNEL_ICONS } from '@/utils/notify'
 import { defaultSchedule, parseCron, toCron, type Schedule, type ScheduleKind } from '@/utils/schedule'
 
 type Plan = components['schemas']['Plan']
 type Repository = components['schemas']['Repository']
+type Channel = components['schemas']['NotifyChannel']
+type NotifyEvent = components['schemas']['NotifyRule']['events'][number]
 
 // 新建和编辑备份任务（docs/04 §2.5）：
 //   1. 源目录：名称；/sources 下的目录树，可以多选；排除规则；三个选项开关
 //   2. 目标：勾选一个或多个仓库，可以调整顺序
 //   3. 计划与保留：每小时、每天、每周、每月或自定义 cron，显示接下来 3 次运行的时刻；保留策略
-//   4. 通知：渠道在 M4 加入，这一步先说明
+//   4. 通知：选择渠道和事件（docs/03 §10.2），默认只通知警告和失败；启用开关
 // plan 有值时是编辑，copy 为 true 时是以它为模板新建。
 const props = defineProps<{ show: boolean; plan?: Plan; copy?: boolean; repositories: Repository[] }>()
 const emit = defineEmits<{ 'update:show': [boolean]; saved: [Plan]; addRepository: [] }>()
@@ -55,6 +59,8 @@ const form = reactive({
   targets: [] as string[],
   schedule: defaultSchedule() as Schedule,
   retention: { last: 7, hourly: 0, daily: 7, weekly: 4, monthly: 6, yearly: 0 },
+  channels: [] as string[],
+  events: ['warning', 'failed'] as NotifyEvent[],
 })
 
 watch(
@@ -88,8 +94,11 @@ watch(
             yearly: p.retention.yearly ?? 0,
           }
         : { last: 7, hourly: 0, daily: 7, weekly: 4, monthly: 6, yearly: 0 },
+      channels: p ? [...p.notify.channels] : [],
+      events: p ? [...p.notify.events] : ['warning', 'failed'],
     })
     void preview()
+    void loadChannels()
   },
 )
 
@@ -153,6 +162,17 @@ watch(cron, () => {
 
 const retentionKeys = ['last', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'] as const
 
+// ---- 第 4 步：通知 ----
+const channels = ref<Channel[]>([])
+async function loadChannels() {
+  const { data } = await api.GET('/notify/channels')
+  channels.value = data ?? []
+}
+const notifyEvents: NotifyEvent[] = ['success', 'warning', 'failed']
+function toggle<T>(list: T[], v: T, on: boolean): T[] {
+  return on ? [...list.filter((x) => x !== v), v] : list.filter((x) => x !== v)
+}
+
 // ---- 校验和保存 ----
 function validate(s: number): string {
   if (s === 1) {
@@ -177,6 +197,7 @@ const fieldStep: Record<string, number> = {
   targets: 2,
   cron: 3,
   retention: 3,
+  notify: 4,
 }
 
 async function save() {
@@ -206,6 +227,11 @@ async function save() {
     cron: cron.value,
     retention: { ...form.retention },
     targets: form.targets,
+    // 已删除的渠道不再提交
+    notify: {
+      channels: form.channels.filter((id) => channels.value.some((c) => c.id === id)),
+      events: notifyEvents.filter((e) => form.events.includes(e)),
+    },
   }
   try {
     const r = editing.value
@@ -425,13 +451,46 @@ async function save() {
     </NForm>
 
     <!-- 4. 通知 -->
-    <div v-show="step === 4" class="form">
-      <NAlert type="info" :show-icon="false">{{ t('planDialog.notifyLater') }}</NAlert>
+    <NForm v-show="step === 4" :show-feedback="false" class="form">
+      <NFormItem :label="t('planDialog.notifyChannels')" :show-feedback="false">
+        <div class="col">
+          <div v-if="channels.length === 0" class="eb-muted help" data-test="no-channels">
+            {{ t('planDialog.noChannels') }}
+            <RouterLink :to="{ name: 'notifications' }" class="eb-link" @click="emit('update:show', false)">{{
+              t('nav.notifications')
+            }}</RouterLink>
+          </div>
+          <label v-for="c in channels" :key="c.id" class="check-row" :data-test="`channel-${c.id}`">
+            <NCheckbox
+              :checked="form.channels.includes(c.id)"
+              @update:checked="(v: boolean) => (form.channels = toggle(form.channels, c.id, v))"
+            />
+            <AppIcon :name="CHANNEL_ICONS[c.type]" :size="16" class="eb-muted" />
+            <span>{{ c.name }}</span>
+            <span class="eb-muted sub">{{ t(`notify.types.${c.type}`) }}</span>
+            <span v-if="!c.enabled" class="eb-spill">{{ t('planDialog.channelDisabled') }}</span>
+          </label>
+        </div>
+      </NFormItem>
+      <NFormItem :label="t('planDialog.notifyEvents')" :show-feedback="false">
+        <div class="col">
+          <div class="events">
+            <label v-for="e in notifyEvents" :key="e" class="check-row" :data-test="`event-${e}`">
+              <NCheckbox
+                :checked="form.events.includes(e)"
+                @update:checked="(v: boolean) => (form.events = toggle(form.events, e, v))"
+              />
+              <span>{{ t(`planDialog.events.${e}`) }}</span>
+            </label>
+          </div>
+          <div class="eb-muted help">{{ t('planDialog.notifyHelp') }}</div>
+        </div>
+      </NFormItem>
       <label class="switch-row">
         <NSwitch v-model:value="form.enabled" data-test="plan-enabled" />
         <span>{{ t('planDialog.enabled') }}</span>
       </label>
-    </div>
+    </NForm>
 
     <NAlert v-if="error" type="error" class="error" data-test="error">{{ error }}</NAlert>
 
@@ -455,6 +514,22 @@ async function save() {
 </template>
 
 <style scoped>
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.check-row .sub {
+  font-size: 12px;
+}
+.events {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
 .steps {
   margin-bottom: 20px;
 }

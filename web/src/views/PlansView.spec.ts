@@ -48,6 +48,8 @@ const plan = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
+const CH = '3c1d2e3f-2222-4c3d-9e2a-1b7d5c4a3f21'
+
 function routes(over: Record<string, Handler> = {}): Record<string, Handler> {
   return {
     'GET /plans': () => json(200, [plan()]),
@@ -61,6 +63,10 @@ function routes(over: Record<string, Handler> = {}): Record<string, Handler> {
           { name: 'documents', path: 'documents', readOnly: true, hasChildren: false },
         ],
       }),
+    'GET /notify/channels': () =>
+      json(200, [
+        { id: CH, name: '钉钉群', type: 'dingtalk', enabled: true, summary: '', config: {}, secretSet: [] },
+      ]),
     'GET /schedule/preview': () =>
       json(200, {
         timezone: 'Asia/Shanghai',
@@ -174,6 +180,11 @@ describe('PlansView', () => {
     // 第 3 步：默认每天 02:00，显示接下来的运行时刻
     expect($('[data-test="next-runs"]')?.textContent).toContain('2026-12-16 02:00')
     await click('[data-test="next"]')
+    // 第 4 步：选渠道；事件默认是警告和失败，再勾上成功
+    expect($('[data-test="event-warning"] .n-checkbox')?.classList).toContain('n-checkbox--checked')
+    expect($('[data-test="event-success"] .n-checkbox')?.classList).not.toContain('n-checkbox--checked')
+    await click(`[data-test="channel-${CH}"] .n-checkbox`)
+    await click('[data-test="event-success"] .n-checkbox')
     await click('[data-test="save"]')
     const body = await calls.find((r) => r.method === 'POST' && r.url.endsWith('/api/v1/plans'))!.json()
     expect(body).toMatchObject({
@@ -184,6 +195,7 @@ describe('PlansView', () => {
       cron: '0 2 * * *',
       retention: { last: 7, hourly: 0, daily: 7, weekly: 4, monthly: 6, yearly: 0 },
       targets: [R2, R1],
+      notify: { channels: [CH], events: ['success', 'warning', 'failed'] },
     })
   })
 

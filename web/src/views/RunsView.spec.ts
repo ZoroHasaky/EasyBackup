@@ -135,6 +135,7 @@ describe('PlanDetailView', () => {
           options: {},
           cron: '0 2 * * *',
           retention: { last: 2 },
+          notify: { channels: ['c1', 'gone'], events: ['warning', 'failed'] },
           targets: [
             { repositoryId: R1, repositoryName: 'oss-main' },
             { repositoryId: R2, repositoryName: 'jianguo' },
@@ -146,6 +147,7 @@ describe('PlanDetailView', () => {
       [`GET /plans/${PID}/snapshots`]: () =>
         json(200, [snapshot(R1, 'aaaa1111', pinned), snapshot(R1, 'bbbb2222'), snapshot(R2, 'cccc3333')]),
       'GET /runs': () => json(200, []),
+      'GET /notify/channels': () => json(200, [{ id: 'c1', name: '钉钉群', type: 'dingtalk' }]),
       'GET /fs': () => json(200, { root: '/sources', path: '', entries: [] }),
       [`POST /repositories/${R1}/snapshots/${'aaaa1111'.padEnd(64, '0')}/pin`]: () => {
         pinned = true
@@ -154,6 +156,8 @@ describe('PlanDetailView', () => {
     })
     const { wrapper } = await mountView(PlanDetailView, `/plans/${PID}`)
     expect(wrapper.get('[data-test="plan-title"]').text()).toBe('照片')
+    // 已删除的渠道不列出
+    expect(wrapper.get('[data-test="notify-summary"]').text()).toBe('有警告或部分成功、失败时通知 钉钉群')
     expect(wrapper.text()).toContain('最近 2 个')
     expect(wrapper.findAll('[data-test^="snapshot-"]').length).toBe(2)
     expect(wrapper.get('[data-test="snapshot-aaaa1111"]').text()).toContain('新增 3 · 修改 1')

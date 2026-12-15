@@ -57,7 +57,12 @@ export function createAppRouter(): Router {
             component: () => import('./views/StoragesView.vue'),
             meta: { manage: true },
           },
-          { path: 'notifications', name: 'notifications', component: placeholder, meta: { manage: true } },
+          {
+            path: 'notifications',
+            name: 'notifications',
+            component: () => import('./views/NotificationsView.vue'),
+            meta: { manage: true },
+          },
           { path: 'system', name: 'system', component: placeholder, meta: { manage: true } },
           { path: 'account', name: 'account', component: () => import('./views/AccountView.vue') },
         ],
