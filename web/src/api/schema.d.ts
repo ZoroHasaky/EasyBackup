@@ -166,6 +166,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/storages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 存储列表 */
+        get: operations["listStorages"];
+        put?: never;
+        /**
+         * 新建存储
+         * @description 字段不合法时返回 bad_request，details.field 是字段名。名称重复返回 409 storage_name_taken。
+         *     保存前不自动测试连接，由界面先调用 POST /storages/test。
+         */
+        post: operations["createStorage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/storages/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用表单内容测试连接，不保存
+         * @description 对存储下一个随机的探测路径执行 restic cat config（docs/03 §2.4），最长 30 秒。
+         *     修改已有存储时传 storageId，没有填的密钥、密码用原值补上。字段不合法时返回 bad_request。
+         */
+        post: operations["testStorageInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/storages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** 存储详情 */
+        get: operations["getStorage"];
+        /**
+         * 修改存储
+         * @description 类型不能改。密钥、密码、rclone 配置不传或传空串表示保持原值。
+         */
+        put: operations["updateStorage"];
+        post?: never;
+        /**
+         * 删除存储
+         * @description 还有仓库使用它时返回 409 storage_in_use，details.repositories 是仓库数。不动远端的数据。
+         */
+        delete: operations["deleteStorage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/storages/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 测试已保存的存储 */
+        post: operations["testStorage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -244,6 +333,100 @@ export interface components {
             currentPassword: string;
             newPassword: string;
         };
+        /**
+         * @description s3 走 restic 原生的 S3 后端；其余走 rclone 后端（docs/03 §2.1）
+         * @enum {string}
+         */
+        StorageType: "s3" | "webdav" | "openlist" | "rclone";
+        S3Config: {
+            /**
+             * @description 服务商预设，决定默认的寻址方式
+             * @enum {string}
+             */
+            preset?: "aws" | "aliyun" | "tencent" | "r2" | "b2" | "minio" | "custom";
+            /**
+             * @description 主机名，可以带 http:// 或 https://，不带路径。不带协议时按 https
+             * @example oss-cn-hangzhou.aliyuncs.com
+             */
+            endpoint?: string;
+            /** @example oss-cn-hangzhou */
+            region?: string;
+            bucket?: string;
+            accessKey?: string;
+            /**
+             * @description 不填时按预设
+             * @enum {string}
+             */
+            bucketLookup?: "auto" | "dns" | "path";
+        };
+        WebdavConfig: {
+            /**
+             * @description WebDAV 地址。openlist 类型不填时是 http://openlist:5244/dav
+             * @example https://dav.jianguoyun.com/dav
+             */
+            url?: string;
+            /**
+             * @description rclone 的 webdav 厂商类型。openlist 固定为 other
+             * @enum {string}
+             */
+            vendor?: "other" | "nextcloud" | "owncloud" | "sharepoint" | "sharepoint-ntlm" | "fastmail" | "infinitescale" | "rclone";
+            user?: string;
+        };
+        Storage: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            type: components["schemas"]["StorageType"];
+            /** @description 列表里显示的概要：Endpoint 和 Bucket，或地址，或 rclone 的类型 */
+            summary: string;
+            s3?: components["schemas"]["S3Config"];
+            webdav?: components["schemas"]["WebdavConfig"];
+            /** @description rclone 类型的存储：粘贴的配置段里的后端类型，例如 onedrive。配置内容不回显 */
+            rcloneType?: string;
+            /** @description 桶里的前缀或网盘里的目录，仓库路径接在它后面 */
+            basePath: string;
+            /** @description HTTP 代理地址，空串表示沿用容器的设置 */
+            proxy: string;
+            /** @description rclone 类存储的请求速率上限（每秒请求数），0 表示不限 */
+            tpsLimit: number;
+            /** @description 密钥、密码或 rclone 配置已保存。敏感字段只写不读（docs/03 §12） */
+            secretSet: boolean;
+            /** @description 使用这个存储的仓库数 */
+            repositories: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        StorageInput: {
+            name: string;
+            type: components["schemas"]["StorageType"];
+            s3?: components["schemas"]["S3Config"];
+            webdav?: components["schemas"]["WebdavConfig"];
+            /** @description s3 的 Secret Key */
+            secretKey?: string;
+            /** @description webdav、openlist 的密码 */
+            password?: string;
+            /** @description rclone 类型：rclone config show <名称> 的输出，只接受一段，不接受 crypt 等包装类型 */
+            rcloneConfig?: string;
+            basePath?: string;
+            proxy?: string;
+            tpsLimit?: number;
+        };
+        StorageTestInput: components["schemas"]["StorageInput"] & {
+            /**
+             * Format: uuid
+             * @description 修改已有存储时传，没有填的敏感字段用原值补上
+             */
+            storageId?: string;
+        };
+        TestResult: {
+            ok: boolean;
+            /** @description 失败时 restic 和 rclone 的报错，原样显示，不改写 */
+            message: string;
+            /** Format: int64 */
+            durationMs: number;
+        };
         User: {
             /** Format: uuid */
             id: string;
@@ -280,7 +463,9 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        Id: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -461,6 +646,171 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listStorages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全部存储，按名称排序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Storage"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageInput"];
+            };
+        };
+        responses: {
+            /** @description 新建的存储 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Storage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testStorageInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageTestInput"];
+            };
+        };
+        responses: {
+            /** @description 测试结果。连接失败也是 200，ok 为 false，原因在 message 里 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 存储 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Storage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageInput"];
+            };
+        };
+        responses: {
+            /** @description 修改后的存储 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Storage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 测试结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestResult"];
+                };
             };
             default: components["responses"]["Error"];
         };
