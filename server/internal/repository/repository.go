@@ -205,6 +205,19 @@ func checkOptions(o storage.RepoOptions) error {
 	return nil
 }
 
+// storageLock 给不进队列的同步操作（检查、新建）拿存储锁：配置里带 OAuth 令牌的存储同一时间只运行一个 rclone
+// （docs/03 §2.3）。存储正忙时等到 ctx 结束，超时返回 ErrBusy。其他存储不用锁，返回空操作。
+func (s *Service) storageLock(ctx context.Context, st *storage.Storage) (func(), error) {
+	if !st.HasOAuthToken() {
+		return func() {}, nil
+	}
+	release, ok := s.engine.Lock(ctx, "storage:"+st.ID)
+	if !ok {
+		return nil, ErrBusy
+	}
+	return release, nil
+}
+
 // session 准备一次对仓库的操作。
 func (s *Service) session(ctx context.Context, st *storage.Storage, path, password string, opts storage.RepoOptions, runner *restic.Runner) (*storage.Session, error) {
 	if runner == nil {
@@ -240,6 +253,11 @@ func (s *Service) Probe(ctx context.Context, storageID, path, password string) (
 	res := &ProbeResult{RepoURL: storage.RepoURL(st, p), Defaults: storage.DefaultRepoOptions(st.Type)}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
+	release, err := s.storageLock(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	sess, err := s.session(ctx, st, p, password, storage.RepoOptions{}, nil)
 	if err != nil {
 		return nil, err
@@ -316,6 +334,11 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Repo, bool, e
 
 	ctx2, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	release, err := s.storageLock(ctx2, st)
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
 	sess, err := s.session(ctx2, st, p, req.Password, opts, nil)
 	if err != nil {
 		return nil, false, err
@@ -472,6 +495,13 @@ func (s *Service) refreshStats(ctx context.Context, r *Repo) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	// 和队列里的操作一样拿仓库锁和存储锁：同一个仓库上正在运行的操作结束后再读；
+	// 带令牌的存储上同时只有一个 rclone（docs/03 §2.3）
+	release, ok := s.engine.Lock(ctx, Locks(r, st)...)
+	if !ok {
+		return
+	}
+	defer release()
 	sess, err := s.session(ctx, st, r.Path, r.Password, r.Options, nil)
 	if err != nil {
 		return

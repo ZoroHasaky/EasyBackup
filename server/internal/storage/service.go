@@ -313,6 +313,9 @@ func (s *Service) SaveToken(ctx context.Context, id, token string) error {
 // Engines 返回 restic、rclone 的位置，仓库服务连接时用。
 func (s *Service) Engines() Engines { return s.engines }
 
+// SetEngines 换掉 restic、rclone 的位置。测试用（替身 rclone）。
+func (s *Service) SetEngines(e Engines) { s.engines = e }
+
 // Runner 返回 restic 的启动器。
 func (s *Service) Runner() *restic.Runner { return s.runner }
 

@@ -290,6 +290,21 @@ func (e *Engine) TryLock(locks ...string) (release func(), ok bool) {
 	}, true
 }
 
+// Lock 等到能拿到这些锁为止（每半秒试一次），给后台的、不进队列的读操作用（刷新统计）。ctx 结束时返回 false。
+// 不进队列，所以不占并发上限，也不出现在运行记录里；带令牌的存储由存储锁保证 rclone 不同时刷新令牌（docs/03 §2.3）。
+func (e *Engine) Lock(ctx context.Context, locks ...string) (release func(), ok bool) {
+	for {
+		if release, ok := e.TryLock(locks...); ok {
+			return release, true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
 // Cancel 取消一个运行：排队中的直接记为已取消，运行中的通知操作停止（restic 收到中断信号，docs/03 §1.4）。
 func (e *Engine) Cancel(ctx context.Context, id string) error {
 	e.mu.Lock()
