@@ -20,6 +20,8 @@ NAME="easybackup-$(basename "$W")"
 log() { echo "$(date +%T) $*" >> "$S"; }
 files="-f compose.yaml -f compose.override.yaml"
 [ "$WITH_TEST" = test ] && files="$files -f test/compose.yaml"
+# <实例目录>/compose.local.yaml 由用户自己维护（例如挂载要备份的真实目录），每次部署都带上，不会被覆盖
+[ -f "$W/compose.local.yaml" ] && files="$files -f $W/compose.local.yaml"
 dc() { sg docker -c "cd '$W/src/deploy' && docker compose -p '$NAME' $files $*"; }
 
 # 每次换成新的代码；数据目录和 .env 在 src 外面，不受影响
