@@ -25,8 +25,8 @@ import (
 	"easybackup/internal/logging"
 	"easybackup/internal/plan"
 	"easybackup/internal/repository"
-	"easybackup/internal/scheduler"
 	"easybackup/internal/restic"
+	"easybackup/internal/scheduler"
 	"easybackup/internal/secrets"
 	"easybackup/internal/storage"
 )
