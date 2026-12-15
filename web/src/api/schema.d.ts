@@ -862,6 +862,157 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notify/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 通知渠道列表 */
+        get: operations["listNotifyChannels"];
+        put?: never;
+        /**
+         * 新建通知渠道
+         * @description 字段不合法时返回 bad_request，details.field 是字段名。名称重复返回 409 channel_name_taken。
+         */
+        post: operations["createNotifyChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notify/channels/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用表单内容发送测试消息，不保存
+         * @description 修改已有渠道时传 channelId，没有填的敏感字段用原值补上。最长 15 秒，不重试。
+         */
+        post: operations["testNotifyChannelInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notify/channels/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** 渠道详情 */
+        get: operations["getNotifyChannel"];
+        /**
+         * 修改渠道
+         * @description 类型不能改。敏感字段不传或传空串表示保持原值；headers 传了就整体替换。
+         */
+        put: operations["updateNotifyChannel"];
+        post?: never;
+        /**
+         * 删除渠道
+         * @description 任务的通知设置和系统设置里引用它的条目随之失效。
+         */
+        delete: operations["deleteNotifyChannel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notify/channels/{id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 启用或停用渠道
+         * @description 停用的渠道不发通知，仍然可以发送测试。
+         */
+        put: operations["setNotifyChannelEnabled"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notify/channels/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 用已保存的渠道发送测试消息 */
+        post: operations["testNotifyChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 系统设置 */
+        get: operations["getSettings"];
+        /**
+         * 修改系统设置
+         * @description 并发上限立即生效，已经在运行的操作不受影响。渠道不存在时返回 bad_request。
+         */
+        put: operations["updateSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 概览
+         * @description 概览页的统计、需要处理的提示和正在运行的操作（docs/04 §2.4）。最近运行和仓库列表由页面分别请求
+         *     GET /runs?limit=10 和 GET /repositories。提示有变化时推送 alert.updated。
+         */
+        get: operations["getOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1239,10 +1390,28 @@ export interface components {
              */
             nextRunAt?: string;
             lastRun?: components["schemas"]["PlanLastRun"];
+            notify: components["schemas"]["NotifyRule"];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /** @description 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果 */
+        NotifyRule: {
+            /** @description 通知哪些渠道。删除渠道后它的 ID 留在这里，发送时跳过 */
+            channels: string[];
+            /** @description 通知哪些结果。warning 包含部分成功。新建任务时默认 [warning, failed] */
+            events: ("success" | "warning" | "failed")[];
+        };
+        Settings: {
+            /** @description 实例名，显示在顶栏和通知标题里 */
+            instanceName: string;
+            /** @description 全局并发上限，同时运行的操作数（docs/03 §5.2） */
+            concurrency: number;
+            /** @description 运行记录和日志保留的天数 */
+            logRetentionDays: number;
+            /** @description 校验失败、清理失败时通知的渠道 */
+            maintenanceChannels: string[];
         };
         PlanInput: {
             name: string;
@@ -1254,6 +1423,7 @@ export interface components {
             cron?: string;
             retention?: components["schemas"]["Retention"];
             targets: string[];
+            notify?: components["schemas"]["NotifyRule"];
         };
         PlanRunStarted: {
             groupId: string;
@@ -1321,6 +1491,146 @@ export interface components {
              * @default false
              */
             verify: boolean;
+        };
+        /**
+         * @description smtp 是邮件；wecom、dingtalk、feishu、bark、telegram、ntfy 是 Webhook 的预设；webhook 是自定义（docs/03 §10.1）
+         * @enum {string}
+         */
+        NotifyChannelType: "smtp" | "wecom" | "dingtalk" | "feishu" | "bark" | "telegram" | "ntfy" | "webhook";
+        /** @description 不敏感的字段。只有对应类型用到的字段有值 */
+        NotifyConfig: {
+            /** @description smtp 服务器，不带端口 */
+            host?: string;
+            /** @description smtp 端口。不填时按加密方式：ssl 465、starttls 587、none 25 */
+            port?: number;
+            /** @enum {string} */
+            security?: "ssl" | "starttls" | "none";
+            username?: string;
+            /**
+             * @description 发件人，可以带显示名
+             * @example EasyBackup <me@example.com>
+             */
+            from?: string;
+            /** @description 收件人，1 到 20 个 */
+            to?: string[];
+            /** @description bark、telegram、ntfy 的服务器地址。不填时是 https://api.day.app、https://api.telegram.org、https://ntfy.sh */
+            server?: string;
+            /** @description bark 的通知分组，不填时是 EasyBackup */
+            group?: string;
+            /** @description telegram 的 Chat ID */
+            chatId?: string;
+            /** @description 自定义 Webhook 的方法，POST 或 PUT，默认 POST */
+            method?: string;
+            /** @description 自定义 Webhook 的 Content-Type，默认 application/json */
+            contentType?: string;
+            /**
+             * @description 自定义 Webhook 的请求体，Go text/template 语法。可用 .Title、.Text、.Event、.Level、.Instance、.Plan，
+             *     json 函数把值转成 JSON 字符串，例如 {"text": {{json .Text}}}。不填时用默认模板
+             */
+            bodyTemplate?: string;
+        };
+        /** @description 敏感的字段，只写不读。修改时不传或传空串表示保持原值 */
+        NotifySecret: {
+            /** @description smtp 的密码或授权码 */
+            password?: string;
+            /** @description wecom、dingtalk、feishu、webhook 的地址（地址里带 key 或 access_token） */
+            url?: string;
+            /** @description 钉钉的加签密钥（SEC 开头）、飞书的签名密钥，可选 */
+            signSecret?: string;
+            /** @description bark 的设备 Key */
+            deviceKey?: string;
+            /** @description telegram 的 Bot Token */
+            botToken?: string;
+            /** @description ntfy 的主题。在 ntfy.sh 上知道主题就能订阅，按密码对待 */
+            topic?: string;
+            /** @description ntfy 的访问令牌，可选 */
+            token?: string;
+            /** @description 自定义 Webhook 的请求头 */
+            headers?: {
+                [key: string]: string;
+            };
+        };
+        NotifyChannel: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            type: components["schemas"]["NotifyChannelType"];
+            enabled: boolean;
+            /** @description 列表里显示的概要：收件人，或服务器的主机名。地址里常带密钥，不直接显示 */
+            summary: string;
+            config: components["schemas"]["NotifyConfig"];
+            /** @description 已设置的敏感字段名，例如 [url, signSecret] */
+            secretSet: string[];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        NotifyChannelInput: {
+            name: string;
+            type: components["schemas"]["NotifyChannelType"];
+            /** @description 不传时为 true */
+            enabled?: boolean;
+            config?: components["schemas"]["NotifyConfig"];
+            secret?: components["schemas"]["NotifySecret"];
+        };
+        NotifyChannelTestInput: components["schemas"]["NotifyChannelInput"] & {
+            /**
+             * Format: uuid
+             * @description 修改已有渠道时传，没有填的敏感字段用原值补上
+             */
+            channelId?: string;
+        };
+        Overview: {
+            plans: {
+                total: number;
+                enabled: number;
+            };
+            /** @description 最近 24 小时内结束的运行，按状态计数（不分类型） */
+            last24h: {
+                success: number;
+                warning: number;
+                failed: number;
+            };
+            /**
+             * Format: int64
+             * @description 各仓库最近一次统计的占用合计（字节）
+             */
+            totalSize: number;
+            repositories: number;
+            /** @description 下一次按计划运行的任务；没有计划时不返回 */
+            nextRun?: {
+                /** Format: uuid */
+                planId: string;
+                planName: string;
+                /** Format: date-time */
+                at: string;
+            };
+            alerts: components["schemas"]["Alert"][];
+            /** @description 排队中和运行中的操作，按排队时间 */
+            active: components["schemas"]["Run"][];
+        };
+        /** @description 需要处理的事情 */
+        Alert: {
+            /**
+             * @description plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据
+             * @enum {string}
+             */
+            kind: "plan_failed" | "check_failed" | "kit_missing";
+            /**
+             * Format: uuid
+             * @description 任务或仓库的 ID
+             */
+            id: string;
+            name: string;
+            /** @description plan_failed：那次运行的分组 ID */
+            groupId?: string;
+            status?: components["schemas"]["GroupStatus"];
+            /**
+             * Format: date-time
+             * @description 运行或校验的时间
+             */
+            at?: string;
         };
         User: {
             /** Format: uuid */
@@ -2523,6 +2833,267 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listNotifyChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全部渠道，按名称排序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyChannel"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createNotifyChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyChannelInput"];
+            };
+        };
+        responses: {
+            /** @description 新建的渠道 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyChannel"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testNotifyChannelInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyChannelTestInput"];
+            };
+        };
+        responses: {
+            /** @description 发送结果。发送失败也是 200，ok 为 false，原因在 message 里 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getNotifyChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 渠道 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyChannel"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateNotifyChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyChannelInput"];
+            };
+        };
+        responses: {
+            /** @description 修改后的渠道 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyChannel"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteNotifyChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setNotifyChannelEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 修改后的渠道 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyChannel"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testNotifyChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 发送结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Settings"];
+            };
+        };
+        responses: {
+            /** @description 修改后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 概览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Overview"];
                 };
             };
             default: components["responses"]["Error"];

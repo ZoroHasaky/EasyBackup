@@ -16,6 +16,27 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AlertKind.
+const (
+	CheckFailed AlertKind = "check_failed"
+	KitMissing  AlertKind = "kit_missing"
+	PlanFailed  AlertKind = "plan_failed"
+)
+
+// Valid indicates whether the value is a known member of the AlertKind enum.
+func (e AlertKind) Valid() bool {
+	switch e {
+	case CheckFailed:
+		return true
+	case KitMissing:
+		return true
+	case PlanFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GroupStatus.
 const (
 	GroupStatusCancelled   GroupStatus = "cancelled"
@@ -400,6 +421,29 @@ func (e ListDirectoryParamsRoot) Valid() bool {
 	}
 }
 
+// Alert 需要处理的事情
+type Alert struct {
+	// At 运行或校验的时间
+	At *time.Time `json:"at,omitempty"`
+
+	// GroupId plan_failed：那次运行的分组 ID
+	GroupId *string `json:"groupId,omitempty"`
+
+	// Id 任务或仓库的 ID
+	Id openapi_types.UUID `json:"id"`
+
+	// Kind plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据
+	Kind AlertKind `json:"kind"`
+	Name string    `json:"name"`
+
+	// Status 一次任务运行的整体结果（docs/03 §4.2）：有运行中的是 running，其次是 queued；全部成功是 success，
+	// 成功但有警告是 warning；有成功也有失败是 partial；全部失败是 failed（全部已取消或全部已中断时是这两种）。
+	Status *GroupStatus `json:"status,omitempty"`
+}
+
+// AlertKind plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据
+type AlertKind string
+
 // ChangePasswordInput defines model for ChangePasswordInput.
 type ChangePasswordInput struct {
 	CurrentPassword string `json:"currentPassword"`
@@ -611,6 +655,35 @@ type NotifySecret struct {
 
 	// Url wecom、dingtalk、feishu、webhook 的地址（地址里带 key 或 access_token）
 	Url *string `json:"url,omitempty"`
+}
+
+// Overview defines model for Overview.
+type Overview struct {
+	// Active 排队中和运行中的操作，按排队时间
+	Active []Run   `json:"active"`
+	Alerts []Alert `json:"alerts"`
+
+	// Last24h 最近 24 小时内结束的运行，按状态计数（不分类型）
+	Last24h struct {
+		Failed  int `json:"failed"`
+		Success int `json:"success"`
+		Warning int `json:"warning"`
+	} `json:"last24h"`
+
+	// NextRun 下一次按计划运行的任务；没有计划时不返回
+	NextRun *struct {
+		At       time.Time          `json:"at"`
+		PlanId   openapi_types.UUID `json:"planId"`
+		PlanName string             `json:"planName"`
+	} `json:"nextRun,omitempty"`
+	Plans struct {
+		Enabled int `json:"enabled"`
+		Total   int `json:"total"`
+	} `json:"plans"`
+	Repositories int `json:"repositories"`
+
+	// TotalSize 各仓库最近一次统计的占用合计（字节）
+	TotalSize int64 `json:"totalSize"`
 }
 
 // Plan defines model for Plan.
@@ -1294,6 +1367,9 @@ type ServerInterface interface {
 	// TestNotifyChannel 用已保存的渠道发送测试消息
 	// (POST /notify/channels/{id}/test)
 	TestNotifyChannel(w http.ResponseWriter, r *http.Request, id Id)
+	// GetOverview 概览
+	// (GET /overview)
+	GetOverview(w http.ResponseWriter, r *http.Request)
 	// ListPlans 备份任务列表
 	// (GET /plans)
 	ListPlans(w http.ResponseWriter, r *http.Request)
@@ -1512,6 +1588,12 @@ func (_ Unimplemented) SetNotifyChannelEnabled(w http.ResponseWriter, r *http.Re
 // TestNotifyChannel 用已保存的渠道发送测试消息
 // (POST /notify/channels/{id}/test)
 func (_ Unimplemented) TestNotifyChannel(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOverview 概览
+// (GET /overview)
+func (_ Unimplemented) GetOverview(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2065,6 +2147,20 @@ func (siw *ServerInterfaceWrapper) TestNotifyChannel(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.TestNotifyChannel(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOverview operation middleware
+func (siw *ServerInterfaceWrapper) GetOverview(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOverview(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3534,6 +3630,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/settings", wrapper.UpdateSettings)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/overview", wrapper.GetOverview)
+	})
 
 	return r
 }
@@ -4017,6 +4116,44 @@ type TestNotifyChanneldefaultJSONResponse struct {
 }
 
 func (response TestNotifyChanneldefaultJSONResponse) VisitTestNotifyChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOverviewRequestObject struct {
+}
+
+type GetOverviewResponseObject interface {
+	VisitGetOverviewResponse(w http.ResponseWriter) error
+}
+
+type GetOverview200JSONResponse Overview
+
+func (response GetOverview200JSONResponse) VisitGetOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOverviewdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetOverviewdefaultJSONResponse) VisitGetOverviewResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -5842,6 +5979,9 @@ type StrictServerInterface interface {
 	// TestNotifyChannel 用已保存的渠道发送测试消息
 	// (POST /notify/channels/{id}/test)
 	TestNotifyChannel(ctx context.Context, request TestNotifyChannelRequestObject) (TestNotifyChannelResponseObject, error)
+	// GetOverview 概览
+	// (GET /overview)
+	GetOverview(ctx context.Context, request GetOverviewRequestObject) (GetOverviewResponseObject, error)
 	// ListPlans 备份任务列表
 	// (GET /plans)
 	ListPlans(ctx context.Context, request ListPlansRequestObject) (ListPlansResponseObject, error)
@@ -6383,6 +6523,30 @@ func (sh *strictHandler) TestNotifyChannel(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(TestNotifyChannelResponseObject); ok {
 		if err := validResponse.VisitTestNotifyChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOverview operation middleware
+func (sh *strictHandler) GetOverview(w http.ResponseWriter, r *http.Request) {
+	var request GetOverviewRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetOverview(ctx, request.(GetOverviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOverview")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOverviewResponseObject); ok {
+		if err := validResponse.VisitGetOverviewResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -5,6 +5,7 @@ import { RouterLink, RouterView, useRoute } from 'vue-router'
 import InstancePill from '@/components/InstancePill.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import type { IconName } from '@/icons/material'
+import { useAlertsStore } from '@/stores/alerts'
 import { useLiveStore } from '@/stores/live'
 import { useProgressStore } from '@/stores/progress'
 import { useSessionStore } from '@/stores/session'
@@ -30,9 +31,10 @@ interface NavItem {
   short?: string
   /** 手机上不显示 */
   desktopOnly?: boolean
-  /** 右上角的提示圆点：桌面在“管理”上，手机没有“管理”，在“我的”上。校验失败、没有下载恢复凭据时出现（M1 之后接上） */
+  /** 右上角的提示圆点：桌面在“管理”上，手机没有“管理”，在“我的”上。校验失败、没有下载恢复凭据时出现 */
   alert?: 'desktop' | 'phone'
 }
+const alerts = useAlertsStore()
 const nav = computed<NavItem[]>(() => [
   { to: 'overview', routes: ['overview'], icon: 'dashboard', label: t('nav.overview') },
   {
@@ -49,6 +51,7 @@ const nav = computed<NavItem[]>(() => [
     icon: 'settings',
     label: t('nav.manage'),
     desktopOnly: true,
+    alert: alerts.manage ? 'desktop' : undefined,
   },
   {
     to: 'account',
@@ -56,6 +59,7 @@ const nav = computed<NavItem[]>(() => [
     icon: 'person',
     label: session.user?.username ?? t('nav.me'),
     short: t('nav.me'),
+    alert: alerts.manage ? 'phone' : undefined,
   },
 ])
 const isActive = (item: NavItem) => item.routes.includes(String(route.name))
@@ -74,9 +78,13 @@ const live = useLiveStore()
 const progress = useProgressStore()
 onMounted(() => {
   progress.start()
+  alerts.start()
   live.connect()
 })
-onBeforeUnmount(() => live.disconnect())
+onBeforeUnmount(() => {
+  alerts.stop()
+  live.disconnect()
+})
 </script>
 
 <template>

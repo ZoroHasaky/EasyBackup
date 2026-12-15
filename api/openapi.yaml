@@ -1165,6 +1165,23 @@ paths:
                 $ref: "#/components/schemas/Settings"
         default:
           $ref: "#/components/responses/Error"
+  /overview:
+    get:
+      tags: [system]
+      operationId: getOverview
+      summary: 概览
+      description: |
+        概览页的统计、需要处理的提示和正在运行的操作（docs/04 §2.4）。最近运行和仓库列表由页面分别请求
+        GET /runs?limit=10 和 GET /repositories。提示有变化时推送 alert.updated。
+      responses:
+        "200":
+          description: 概览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Overview"
+        default:
+          $ref: "#/components/responses/Error"
 components:
   parameters:
     SnapshotId:
@@ -2139,6 +2156,81 @@ components:
               type: string
               format: uuid
               description: 修改已有渠道时传，没有填的敏感字段用原值补上
+    Overview:
+      type: object
+      required: [plans, last24h, totalSize, repositories, alerts, active]
+      properties:
+        plans:
+          type: object
+          required: [total, enabled]
+          properties:
+            total:
+              type: integer
+            enabled:
+              type: integer
+        last24h:
+          type: object
+          description: 最近 24 小时内结束的运行，按状态计数（不分类型）
+          required: [success, warning, failed]
+          properties:
+            success:
+              type: integer
+            warning:
+              type: integer
+            failed:
+              type: integer
+        totalSize:
+          type: integer
+          format: int64
+          description: 各仓库最近一次统计的占用合计（字节）
+        repositories:
+          type: integer
+        nextRun:
+          type: object
+          description: 下一次按计划运行的任务；没有计划时不返回
+          required: [planId, planName, at]
+          properties:
+            planId:
+              type: string
+              format: uuid
+            planName:
+              type: string
+            at:
+              type: string
+              format: date-time
+        alerts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Alert"
+        active:
+          type: array
+          description: 排队中和运行中的操作，按排队时间
+          items:
+            $ref: "#/components/schemas/Run"
+    Alert:
+      type: object
+      description: 需要处理的事情
+      required: [kind, id, name]
+      properties:
+        kind:
+          type: string
+          enum: [plan_failed, check_failed, kit_missing]
+          description: plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据
+        id:
+          type: string
+          format: uuid
+          description: 任务或仓库的 ID
+        name:
+          type: string
+        groupId:
+          type: string
+          description: plan_failed：那次运行的分组 ID
+        status:
+          $ref: "#/components/schemas/GroupStatus"
+        at:
+          type: string
+          format: date-time
+          description: 运行或校验的时间
     User:
       type: object
       required: [id, username]

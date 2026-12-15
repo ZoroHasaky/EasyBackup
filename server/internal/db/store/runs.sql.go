@@ -10,6 +10,39 @@ import (
 	"database/sql"
 )
 
+const countRunsSince = `-- name: CountRunsSince :many
+SELECT status, count(*) AS n FROM runs WHERE finished_at >= ? GROUP BY status
+`
+
+type CountRunsSinceRow struct {
+	Status string
+	N      int64
+}
+
+// Finished runs per status since a time (overview, docs/04 2.4).
+func (q *Queries) CountRunsSince(ctx context.Context, finishedAt sql.NullInt64) ([]CountRunsSinceRow, error) {
+	rows, err := q.db.QueryContext(ctx, countRunsSince, finishedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountRunsSinceRow{}
+	for rows.Next() {
+		var i CountRunsSinceRow
+		if err := rows.Scan(&i.Status, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createRun = `-- name: CreateRun :exec
 
 INSERT INTO runs (id, kind, trigger, plan_id, repository_id, group_id, status, queued_at, log_file)
@@ -120,6 +153,48 @@ func (q *Queries) InterruptLeftoverRuns(ctx context.Context, arg InterruptLeftov
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const listActiveRuns = `-- name: ListActiveRuns :many
+SELECT id, kind, "trigger", plan_id, repository_id, group_id, status, queued_at, started_at, finished_at, snapshot_id, summary_json, error, log_file FROM runs WHERE status IN ('queued', 'running') ORDER BY queued_at
+`
+
+func (q *Queries) ListActiveRuns(ctx context.Context) ([]Run, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Trigger,
+			&i.PlanID,
+			&i.RepositoryID,
+			&i.GroupID,
+			&i.Status,
+			&i.QueuedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.SnapshotID,
+			&i.SummaryJson,
+			&i.Error,
+			&i.LogFile,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOldRuns = `-- name: ListOldRuns :many

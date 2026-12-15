@@ -35,3 +35,10 @@ SELECT id, log_file FROM runs WHERE finished_at IS NOT NULL AND finished_at < ? 
 
 -- name: DeleteRun :exec
 DELETE FROM runs WHERE id = ?;
+
+-- Finished runs per status since a time (overview, docs/04 2.4).
+-- name: CountRunsSince :many
+SELECT status, count(*) AS n FROM runs WHERE finished_at >= ? GROUP BY status;
+
+-- name: ListActiveRuns :many
+SELECT * FROM runs WHERE status IN ('queued', 'running') ORDER BY queued_at;

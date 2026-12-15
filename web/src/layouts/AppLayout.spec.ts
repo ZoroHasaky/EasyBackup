@@ -1,7 +1,8 @@
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useSessionStore } from '@/stores/session'
-import { adminUser, mountView, systemInfo } from '@/test/utils'
+import { useAlertsStore } from '@/stores/alerts'
+import { adminUser, json, mockApi, mountView, systemInfo } from '@/test/utils'
 import AppLayout from './AppLayout.vue'
 
 afterEach(() => {
@@ -11,6 +12,7 @@ afterEach(() => {
 })
 
 async function mountShell(path = '/overview') {
+  mockApi({ 'GET /overview': () => json(200, { alerts: [] }) })
   const m = await mountView(AppLayout, path)
   const session = useSessionStore(m.pinia)
   session.info = systemInfo({ name: '家里的 NAS' }) as never
@@ -41,6 +43,19 @@ describe('AppLayout', () => {
     const { wrapper } = await mountShell()
     expect(wrapper.findAll('.nav-short').map((s) => s.text())).toEqual(['任务', '记录', '我的'])
     expect(wrapper.get('[data-test="nav-repositories"]').classes()).toContain('desktop-only')
+  })
+
+  it('puts a dot on “管理” and “我的” when a repository needs attention', async () => {
+    const { wrapper, pinia } = await mountShell()
+    expect(wrapper.get('[data-test="nav-repositories"]').classes()).not.toContain('alert-desktop')
+    useAlertsStore(pinia).alerts = [{ kind: 'kit_missing', id: adminUser.id, name: 'oss' }]
+    await flushPromises()
+    expect(wrapper.get('[data-test="nav-repositories"]').classes()).toContain('alert-desktop')
+    expect(wrapper.get('[data-test="nav-account"]').classes()).toContain('alert-phone')
+    // 任务失败的提示只在概览页上，不点亮“管理”
+    useAlertsStore(pinia).alerts = [{ kind: 'plan_failed', id: adminUser.id, name: 'p' }]
+    await flushPromises()
+    expect(wrapper.get('[data-test="nav-repositories"]').classes()).not.toContain('alert-desktop')
   })
 
   it('cycles through the three appearances', async () => {

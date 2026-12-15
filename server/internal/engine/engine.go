@@ -649,6 +649,19 @@ func (e *Engine) List(ctx context.Context, f Filter) ([]*Record, error) {
 	return out, nil
 }
 
+// ListActive 返回排队中和运行中的记录，按排队时间。
+func (e *Engine) ListActive(ctx context.Context) ([]*Record, error) {
+	rows, err := e.db.Queries().ListActiveRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*Record, len(rows))
+	for i, r := range rows {
+		out[i] = toRecord(r)
+	}
+	return out, nil
+}
+
 // SettingLogRetentionDays 是 settings 表里运行日志保留天数的键，默认 DefaultLogRetentionDays（docs/03 §11）。
 const SettingLogRetentionDays = "run.logRetentionDays"
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -572,5 +573,48 @@ func TestNotifyAPI(t *testing.T) {
 	}
 	if rec := ts.json(http.MethodGet, base, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("get deleted: %d", rec.Code)
+	}
+}
+
+func TestOverviewAPI(t *testing.T) {
+	ts := newTestServer(t)
+	ts.setup(t)
+	rec := ts.do(http.MethodGet, "/api/v1/overview", "", "")
+	want := `{"active":[],"alerts":[],"last24h":{"failed":0,"success":0,"warning":0},"plans":{"enabled":0,"total":0},"repositories":0,"totalSize":0}`
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("overview: %d %s", rec.Code, rec.Body)
+	}
+	// 一条失败、一条成功的运行，一条在排队
+	ctx := context.Background()
+	done := make(chan struct{})
+	for _, fail := range []bool{true, false} {
+		id, err := ts.engine.Enqueue(ctx, engine.Job{Kind: engine.KindSelftest, Trigger: engine.TriggerManual, Op: func(context.Context, *engine.Run) engine.Result {
+			if fail {
+				return engine.Result{Err: errors.New("boom")}
+			}
+			return engine.Result{}
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 200 {
+			if r, _ := ts.engine.Get(ctx, id); r.FinishedAt != nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if _, err := ts.engine.Enqueue(ctx, engine.Job{Kind: engine.KindSelftest, Trigger: engine.TriggerManual, Op: func(context.Context, *engine.Run) engine.Result {
+		<-done
+		return engine.Result{}
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	defer close(done)
+	rec = ts.do(http.MethodGet, "/api/v1/overview", "", "")
+	var o Overview
+	json.Unmarshal(rec.Body.Bytes(), &o)
+	if o.Last24h.Failed != 1 || o.Last24h.Success != 1 || len(o.Active) != 1 || o.Active[0].Kind != "selftest" {
+		t.Fatalf("overview: %s", rec.Body)
 	}
 }
