@@ -13,6 +13,8 @@ import (
 	"easybackup/internal/apierr"
 	"easybackup/internal/auth"
 	"easybackup/internal/db"
+	"easybackup/internal/engine"
+	"easybackup/internal/events"
 	"easybackup/internal/httpx"
 	"easybackup/internal/storage"
 	"easybackup/internal/sysinfo"
@@ -33,6 +35,8 @@ type Deps struct {
 	DB       *db.DB
 	Auth     *auth.Service
 	Storages *storage.Service
+	Engine   *engine.Engine
+	Events   *events.Broker
 	Log      *slog.Logger
 	// SourceRoot、RestoreRoot 在初始化向导中列出（docs/04 §2.11）
 	SourceRoot  string
@@ -46,6 +50,8 @@ type Server struct {
 	db          *db.DB
 	auth        *auth.Service
 	storages    *storage.Service
+	engine      *engine.Engine
+	broker      *events.Broker
 	log         *slog.Logger
 	sourceRoot  string
 	restoreRoot string
@@ -57,7 +63,7 @@ func NewServer(d Deps) *Server {
 	if tz == "" || tz == "Local" {
 		tz = "UTC"
 	}
-	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, log: d.Log, sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz}
+	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, engine: d.Engine, broker: d.Events, log: d.Log, sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz}
 }
 
 func (s *Server) GetSystemInfo(ctx context.Context, _ GetSystemInfoRequestObject) (GetSystemInfoResponseObject, error) {
@@ -128,6 +134,8 @@ func NewRouter(s *Server, trustedProxies []netip.Prefix) http.Handler {
 		api.Use(httpx.LimitBody(maxBodyBytes), noStore, httpx.RequireJSON(s.log))
 		api.NotFound(notFound)
 		api.MethodNotAllowed(methodNotAllowed)
+		// 实时推送是长连接的流，不经过生成的代码
+		api.Get("/events", s.eventsHandler)
 		strict := NewStrictHandlerWithOptions(s, []StrictMiddlewareFunc{s.authMiddleware}, StrictHTTPServerOptions{
 			// 请求体解析失败：超过大小限制时是 413，其余是 400
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -149,6 +157,11 @@ func NewRouter(s *Server, trustedProxies []netip.Prefix) http.Handler {
 	})
 	r.Handle("/*", webui.Handler())
 	return r
+}
+
+// httpErr 用统一的错误体写错误，手写的 handler 用。
+func httpErr(w http.ResponseWriter, r *http.Request, s *Server, err error) {
+	httpx.WriteError(w, r, s.log, err)
 }
 
 // noStore 禁止缓存接口响应。

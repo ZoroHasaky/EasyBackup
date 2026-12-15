@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,9 +14,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"easybackup/internal/auth"
 	"easybackup/internal/db"
+	"easybackup/internal/engine"
+	"easybackup/internal/events"
 	"easybackup/internal/logging"
 	"easybackup/internal/restic"
 	"easybackup/internal/secrets"
@@ -28,6 +34,7 @@ const password = "kitchen-window-42"
 
 type testServer struct {
 	s      *Server
+	engine *engine.Engine
 	h      http.Handler
 	code   string
 	cookie *http.Cookie
@@ -61,8 +68,15 @@ func newTestServer(t *testing.T, trusted ...netip.Prefix) *testServer {
 	}
 	engines := storage.Engines{RunDir: filepath.Join(dir, "run"), CacheDir: filepath.Join(dir, "cache")}
 	st := storage.NewService(d, box, &logging.Secrets{}, engines, &restic.Runner{}, quiet)
-	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
-	return &testServer{s: s, h: NewRouter(s, trusted), code: code}
+	broker := events.New()
+	eng := engine.New(d, broker, &logging.Secrets{}, quiet, engine.Options{LogDir: filepath.Join(dir, "logs", "runs")})
+	engCtx, stopEngine := context.WithCancel(ctx)
+	if err := eng.Start(engCtx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopEngine(); eng.Wait() })
+	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Engine: eng, Events: broker, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
+	return &testServer{s: s, engine: eng, h: NewRouter(s, trusted), code: code}
 }
 
 func (ts *testServer) do(method, path, contentType, body string) *httptest.ResponseRecorder {
@@ -327,5 +341,87 @@ func TestStoragesAPI(t *testing.T) {
 	ts.cookie = nil
 	if rec := ts.do(http.MethodGet, "/api/v1/storages", "", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous: %d", rec.Code)
+	}
+}
+
+func TestRunsAPIAndEvents(t *testing.T) {
+	ts := newTestServer(t)
+	ts.setup(t)
+	srv := httptest.NewServer(ts.h)
+	defer srv.Close()
+
+	// SSE：带上会话 Cookie 订阅
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/events", nil)
+	req.AddCookie(ts.cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("events: %d %v", resp.StatusCode, resp.Header)
+	}
+	lines := make(chan string, 64)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+		close(lines)
+	}()
+
+	id, err := ts.engine.Enqueue(context.Background(), engine.Job{Kind: engine.KindSelftest, Trigger: engine.TriggerManual,
+		Op: func(_ context.Context, r *engine.Run) engine.Result {
+			r.Logf("step one")
+			return engine.Result{Summary: map[string]any{"steps": 3}}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 收到这个运行结束的 run.updated
+	timeout := time.After(5 * time.Second)
+	for done := false; !done; {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				t.Fatal("stream closed")
+			}
+			if strings.HasPrefix(l, "data: ") && strings.Contains(l, id) && strings.Contains(l, `"status":"success"`) {
+				done = true
+			}
+		case <-timeout:
+			t.Fatal("no run.updated with status success")
+		}
+	}
+
+	rec := ts.do(http.MethodGet, "/api/v1/runs/"+id, "", "")
+	var run Run
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil || run.Status != "success" || run.Summary["steps"] != float64(3) {
+		t.Fatalf("get run: %d %s", rec.Code, rec.Body)
+	}
+	rec = ts.do(http.MethodGet, "/api/v1/runs?kind=selftest", "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), id) {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	rec = ts.do(http.MethodGet, "/api/v1/runs/"+id+"/log", "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "step one") || rec.Header().Get("X-Log-Size") == "" {
+		t.Fatalf("log: %d %q %v", rec.Code, rec.Body, rec.Header())
+	}
+	size := rec.Header().Get("X-Log-Size")
+	if rec := ts.do(http.MethodGet, "/api/v1/runs/"+id+"/log?offset="+size, "", ""); rec.Body.Len() != 0 {
+		t.Fatalf("log from end: %q", rec.Body)
+	}
+	if rec := ts.do(http.MethodPost, "/api/v1/runs/"+id+"/cancel", "application/json", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("cancel finished run: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/runs/"+uuid.NewString(), "", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown run: %d", rec.Code)
+	}
+
+	// 未登录不能订阅
+	anon, _ := http.Get(srv.URL + "/api/v1/events")
+	anon.Body.Close()
+	if anon.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous events: %d", anon.StatusCode)
 	}
 }

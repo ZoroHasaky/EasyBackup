@@ -28,6 +28,23 @@ type Repository struct {
 	UpdatedAt        int64
 }
 
+type Run struct {
+	ID           string
+	Kind         string
+	Trigger      string
+	PlanID       sql.NullString
+	RepositoryID sql.NullString
+	GroupID      sql.NullString
+	Status       string
+	QueuedAt     int64
+	StartedAt    sql.NullInt64
+	FinishedAt   sql.NullInt64
+	SnapshotID   string
+	SummaryJson  string
+	Error        string
+	LogFile      string
+}
+
 type Session struct {
 	ID         string
 	UserID     string

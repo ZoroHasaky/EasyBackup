@@ -22,6 +22,8 @@ import (
 	"easybackup/internal/auth"
 	"easybackup/internal/config"
 	"easybackup/internal/db"
+	"easybackup/internal/engine"
+	"easybackup/internal/events"
 	"easybackup/internal/httpapi"
 	"easybackup/internal/logging"
 	"easybackup/internal/restic"
@@ -126,8 +128,16 @@ func serve() error {
 	runner := &restic.Runner{Path: cfg.Restic}
 	storages := storage.NewService(database, box, sec, engines, runner, log)
 
+	broker := events.New()
+	eng := engine.New(database, broker, sec, log, engine.Options{Workers: 1, LogDir: filepath.Join(cfg.DataDir, "logs", "runs")})
+	if err := eng.Start(ctx); err != nil {
+		return err
+	}
+	// 停止时 ctx 结束，运行中的操作收到取消信号（restic 收到中断信号后释放仓库锁，docs/03 §1.4）
+	defer eng.Wait()
+
 	server := httpapi.NewServer(httpapi.Deps{
-		DB: database, Auth: authSvc, Storages: storages, Log: log,
+		DB: database, Auth: authSvc, Storages: storages, Engine: eng, Events: broker, Log: log,
 		SourceRoot: cfg.SourceRoot, RestoreRoot: cfg.RestoreRoot, Timezone: os.Getenv("TZ"),
 	})
 	srv := &http.Server{

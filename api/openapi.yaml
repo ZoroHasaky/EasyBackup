@@ -24,6 +24,12 @@ tags:
     description: 登录、会话和当前用户
   - name: storages
     description: 存储（docs/03 §2）
+  - name: runs
+    description: 运行记录（docs/03 §11）
+  - name: events
+    description: |
+      实时推送（SSE）。事件：run.updated（状态变化，data 是 Run）、run.progress（进度，每秒最多一次）、
+      repository.updated、alert.updated。由服务端手写 handler，不经过代码生成。
 security:
   - cookieAuth: []
 paths:
@@ -295,6 +301,115 @@ paths:
                 $ref: "#/components/schemas/TestResult"
         default:
           $ref: "#/components/responses/Error"
+  /runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: 运行记录
+      description: 按排队时间倒序。用 before 翻页：传上一页最后一条的 queuedAt。
+      parameters:
+        - name: kind
+          in: query
+          schema:
+            $ref: "#/components/schemas/RunKind"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/RunStatus"
+        - name: repositoryId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: planId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: before
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 运行记录
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /runs/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [runs]
+      operationId: getRun
+      summary: 运行详情
+      responses:
+        "200":
+          description: 运行记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /runs/{id}/log:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [runs]
+      operationId: getRunLog
+      summary: 运行日志
+      description: |
+        纯文本，restic 的错误输出和各步骤的起止，已经过凭据脱敏。offset 是从第几个字节开始读，
+        运行中的日志用它增量读取；响应头 X-Log-Size 是文件当前的大小。日志还没有生成时返回空。
+      parameters:
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: 日志内容
+          headers:
+            X-Log-Size:
+              schema:
+                type: integer
+                format: int64
+          content:
+            text/plain:
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /runs/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [runs]
+      operationId: cancelRun
+      summary: 取消运行
+      description: 排队中的直接记为已取消；运行中的通知 restic 停止，结束后记为已取消。已经结束的返回 409 conflict。
+      responses:
+        "202":
+          description: 已请求取消
+        default:
+          $ref: "#/components/responses/Error"
 components:
   parameters:
     Id:
@@ -562,6 +677,51 @@ components:
         durationMs:
           type: integer
           format: int64
+    RunKind:
+      type: string
+      enum: [backup, restore, prune, check, selftest]
+    RunStatus:
+      type: string
+      enum: [queued, running, success, warning, failed, cancelled, interrupted]
+    Run:
+      type: object
+      required: [id, kind, trigger, status, queuedAt, summary]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/RunKind"
+        trigger:
+          type: string
+          enum: [schedule, manual]
+        planId:
+          type: string
+        repositoryId:
+          type: string
+        groupId:
+          type: string
+          description: 一次任务运行备份到多个目标时，各目标的记录用它关联
+        status:
+          $ref: "#/components/schemas/RunStatus"
+        queuedAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        snapshotId:
+          type: string
+        summary:
+          type: object
+          additionalProperties: true
+          description: 各类操作自己的汇总。selftest 是各步骤的结果（SelftestSummary）
+        error:
+          type: string
+          description: 失败的原因，restic 的报错原样放在这里
     User:
       type: object
       required: [id, username]
