@@ -18,6 +18,7 @@ NAME="easybackup-$(basename "$W")"
 API="http://127.0.0.1:$PORT/api/v1"
 SRC="$W/sources/m3"
 JAR="$(mktemp)"
+U=$(date +%H%M%S)
 fails=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fails=$((fails + 1)); }
@@ -42,7 +43,7 @@ wait_healthy() {
   return 1
 }
 login() { call POST /auth/login "{\"username\":\"admin\",\"password\":\"$PASS\"}" > /dev/null; }
-locks() { d "exec ${NAME}-eb-s3-1 sh -c 'find /srv/s3/eb-test/m3 -path \"*/locks/*\" -type f | wc -l'"; }
+locks() { d "exec ${NAME}-eb-s3-1 sh -c 'find /srv/s3/eb-test/m3/$U -path \"*/locks/*\" -type f | wc -l'"; }
 repo_size() { call GET "/repositories/$RID" | jq_ 'd.get("stats",{}).get("totalSize",0)'; }
 
 login
@@ -57,10 +58,10 @@ d "exec $NAME sh -c 'cd /sources && tar -cf - m3'" > "$W/copy.tar"
 mkdir -p "$W/copy" && d "run --rm -v $W:/w --entrypoint sh easybackup:local -c 'cd /w/copy && tar -xpf /w/copy.tar'" && ok "copy of the sources kept" || bad "copy"
 
 # 存储、仓库、任务
-SID=$(call POST /storages '{"name":"m3-s3","type":"s3","s3":{"preset":"minio","endpoint":"http://eb-s3:9000","bucket":"eb-test","accessKey":"eb-test-key"},"secretKey":"eb-test-secret-123"}' | jq_ 'd["id"]')
+SID=$(call POST /storages "{\"name\":\"m3-s3-$U\",\"type\":\"s3\",\"s3\":{\"preset\":\"minio\",\"endpoint\":\"http://eb-s3:9000\",\"bucket\":\"eb-test\",\"accessKey\":\"eb-test-key\"},\"secretKey\":\"eb-test-secret-123\"}" | jq_ 'd["id"]')
 PW=$(call GET /repositories/password | jq_ 'd["password"]')
-RID=$(call POST /repositories "{\"name\":\"m3-repo\",\"storageId\":\"$SID\",\"path\":\"m3/repo\",\"password\":\"$PW\",\"selftest\":false}" | jq_ 'd["repository"]["id"]')
-PID=$(call POST /plans "{\"name\":\"m3\",\"sources\":[\"m3\"],\"targets\":[\"$RID\"]}" | jq_ 'd["id"]')
+RID=$(call POST /repositories "{\"name\":\"m3-repo-$U\",\"storageId\":\"$SID\",\"path\":\"m3/$U\",\"password\":\"$PW\",\"selftest\":false}" | jq_ 'd["repository"]["id"]')
+PID=$(call POST /plans "{\"name\":\"m3-$U\",\"sources\":[\"m3\"],\"targets\":[\"$RID\"]}" | jq_ 'd["id"]')
 [ -n "$PID" ] && ok "storage, repository, plan" || bad "setup: $SID $RID $PID"
 backup() { # -> 第一条运行的 ID
   call POST "/plans/$PID/run" | jq_ 'd["runs"][0]["id"]'

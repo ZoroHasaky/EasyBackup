@@ -33,10 +33,10 @@ services:
       - /tmp
       # 运行时生成的 rclone 配置（含凭据），不落盘
       - /run/easybackup:mode=0700
-    # 以 root 运行才能读取属主各异的源文件；去掉全部 capabilities 后只加回需要的几项（docs/02 §6）。
-    # 实际需要哪几项在 M3-5 实测后确定
+    # 以 root 运行才能读取属主各异的源文件；去掉全部 capabilities 后只加回需要的三项（docs/02 §6，M3 实测）：
+    # DAC_OVERRIDE 读写属主各异的文件和目录（包括 /data、/cache），CHOWN、FOWNER 恢复时还原属主、权限和时间
     cap_drop: [ALL]
-    cap_add: [DAC_READ_SEARCH, DAC_OVERRIDE, CHOWN, FOWNER]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt: [no-new-privileges:true]
     logging:
       driver: json-file
