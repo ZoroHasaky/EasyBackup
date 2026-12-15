@@ -1,0 +1,263 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"easybackup/internal/auth"
+	"easybackup/internal/db"
+	"easybackup/internal/secrets"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+const password = "kitchen-window-42"
+
+type testServer struct {
+	s      *Server
+	h      http.Handler
+	code   string
+	cookie *http.Cookie
+}
+
+func newTestServer(t *testing.T, trusted ...netip.Prefix) *testServer {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	d, err := db.Open(ctx, filepath.Join(dir, "easybackup.db"), quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	sec, err := secrets.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := auth.NewService(d, sec, quiet)
+	code, err := a.Init(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "sources")
+	if err := os.MkdirAll(filepath.Join(src, "photos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(Deps{DB: d, Auth: a, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
+	return &testServer{s: s, h: NewRouter(s, trusted), code: code}
+}
+
+func (ts *testServer) do(method, path, contentType, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if contentType != "" {
+		r.Header.Set("Content-Type", contentType)
+	}
+	if ts.cookie != nil {
+		r.AddCookie(ts.cookie)
+	}
+	rec := httptest.NewRecorder()
+	ts.h.ServeHTTP(rec, r)
+	return rec
+}
+
+func (ts *testServer) json(method, path string, body any) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(body)
+	return ts.do(method, path, "application/json", string(b))
+}
+
+// setup 完成初始化，之后的请求带上会话 Cookie。
+func (ts *testServer) setup(t *testing.T) {
+	t.Helper()
+	rec := ts.json(http.MethodPost, "/api/v1/setup", map[string]any{"setupCode": ts.code, "username": "admin", "password": password})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("setup: %d %s", rec.Code, rec.Body)
+	}
+	ts.cookie = sessionFrom(t, rec)
+}
+
+func sessionFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionCookie {
+			return c
+		}
+	}
+	t.Fatalf("no session cookie in %v", rec.Header())
+	return nil
+}
+
+func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var e ErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatalf("not an error body: %s", rec.Body)
+	}
+	return e.Error.Code
+}
+
+func TestHealthz(t *testing.T) {
+	ts := newTestServer(t)
+	rec := ts.do(http.MethodGet, "/healthz", "", "")
+	if rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
+		t.Fatalf("%d %q", rec.Code, rec.Body)
+	}
+}
+
+func TestSystemInfo(t *testing.T) {
+	ts := newTestServer(t)
+	rec := ts.do(http.MethodGet, "/api/v1/system/info", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var info SystemInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != auth.DefaultInstanceName || info.ApiVersion != APIVersion || info.Version == "" || !info.SetupRequired {
+		t.Fatalf("%+v", info)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("headers %v", rec.Header())
+	}
+}
+
+func TestErrors(t *testing.T) {
+	ts := newTestServer(t)
+	for _, tc := range []struct {
+		method, path, ct string
+		status           int
+		code             string
+	}{
+		{http.MethodGet, "/api/v1/nope", "", http.StatusNotFound, "not_found"},
+		{http.MethodPost, "/api/v1/system/info", "application/json", http.StatusMethodNotAllowed, "method_not_allowed"},
+		{http.MethodPost, "/api/v1/system/info", "text/plain", http.StatusUnsupportedMediaType, "unsupported_media_type"},
+		{http.MethodGet, "/api/v1/me", "", http.StatusServiceUnavailable, "setup_required"},
+		{http.MethodPost, "/api/v1/setup", "application/json", http.StatusBadRequest, "bad_request"},
+	} {
+		rec := ts.do(tc.method, tc.path, tc.ct, "{bad json")
+		if rec.Code != tc.status || errorCode(t, rec) != tc.code {
+			t.Errorf("%s %s: %d %s", tc.method, tc.path, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestWebUIFallback(t *testing.T) {
+	ts := newTestServer(t)
+	// 前端路由由 webui 处理；接口路径下的未知地址不能落到 index.html
+	if rec := ts.do(http.MethodGet, "/overview", "", ""); rec.Code == http.StatusOK &&
+		strings.Contains(rec.Header().Get("Content-Type"), "json") {
+		t.Fatalf("frontend route served as JSON: %s", rec.Body)
+	}
+}
+
+func TestSetupFlow(t *testing.T) {
+	ts := newTestServer(t)
+
+	rec := ts.do(http.MethodGet, "/api/v1/setup/status", "", "")
+	var st SetupStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.SetupRequired || *st.Timezone != "Asia/Shanghai" || len(*st.Sources) != 1 || (*st.Sources)[0].Name != "photos" ||
+		!*st.RestoreWritable || *st.CodeLocked {
+		t.Fatalf("setup status: %s", rec.Body)
+	}
+
+	if rec := ts.json(http.MethodPost, "/api/v1/setup/verify-code", map[string]any{"setupCode": "wrong"}); errorCode(t, rec) != "setup_code_invalid" {
+		t.Fatalf("wrong code: %s", rec.Body)
+	}
+	if rec := ts.json(http.MethodPost, "/api/v1/setup/verify-code", map[string]any{"setupCode": strings.ToLower(ts.code)}); rec.Code != http.StatusNoContent {
+		t.Fatalf("verify code: %d %s", rec.Code, rec.Body)
+	}
+	// 修改类请求必须是 JSON
+	if rec := ts.do(http.MethodPost, "/api/v1/setup", "text/plain", `{}`); rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain setup: %d", rec.Code)
+	}
+
+	ts.setup(t)
+	c := ts.cookie
+	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Secure || c.Path != "/" || c.MaxAge <= 0 {
+		t.Fatalf("cookie attributes: %+v", c)
+	}
+	rec = ts.do(http.MethodGet, "/api/v1/me", "", "")
+	var me User
+	if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil || rec.Code != http.StatusOK || me.Username != "admin" {
+		t.Fatalf("me after setup: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.json(http.MethodPost, "/api/v1/setup", map[string]any{"setupCode": ts.code, "username": "x", "password": password}); errorCode(t, rec) != "already_setup" {
+		t.Fatalf("second setup: %s", rec.Body)
+	}
+	// 初始化之后不再透露目录信息
+	if rec := ts.do(http.MethodGet, "/api/v1/setup/status", "", ""); strings.Contains(rec.Body.String(), "sources") {
+		t.Fatalf("setup status after setup: %s", rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/system/info", "", ""); !strings.Contains(rec.Body.String(), `"setupRequired":false`) {
+		t.Fatalf("system info after setup: %s", rec.Body)
+	}
+}
+
+func TestLoginLogout(t *testing.T) {
+	ts := newTestServer(t)
+	ts.setup(t)
+	ts.cookie = nil
+
+	if rec := ts.do(http.MethodGet, "/api/v1/me", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("me without cookie: %d", rec.Code)
+	}
+	if rec := ts.json(http.MethodPost, "/api/v1/auth/login", map[string]any{"username": "admin", "password": "wrong-one-1"}); errorCode(t, rec) != "invalid_credentials" {
+		t.Fatalf("wrong password: %s", rec.Body)
+	}
+	rec := ts.json(http.MethodPost, "/api/v1/auth/login", map[string]any{"username": "Admin", "password": password, "rememberMe": true})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login: %d %s", rec.Code, rec.Body)
+	}
+	ts.cookie = sessionFrom(t, rec)
+	if ts.cookie.MaxAge < 29*24*3600 {
+		t.Fatalf("remember me max age %d", ts.cookie.MaxAge)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/me", "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("me: %d", rec.Code)
+	}
+
+	if rec := ts.json(http.MethodPut, "/api/v1/me/password", map[string]any{"currentPassword": "nope-nope-1", "newPassword": "new-garden-path-7"}); errorCode(t, rec) != "wrong_password" {
+		t.Fatalf("wrong current password: %s", rec.Body)
+	}
+	if rec := ts.json(http.MethodPut, "/api/v1/me/password", map[string]any{"currentPassword": password, "newPassword": "new-garden-path-7"}); rec.Code != http.StatusNoContent {
+		t.Fatalf("change password: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = ts.do(http.MethodPost, "/api/v1/auth/logout", "application/json", "")
+	if rec.Code != http.StatusNoContent || sessionFrom(t, rec).MaxAge >= 0 {
+		t.Fatalf("logout: %d %v", rec.Code, rec.Header())
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/me", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("me after logout: %d", rec.Code)
+	}
+	// 无效的 Cookie 被清除
+	ts.cookie = &http.Cookie{Name: sessionCookie, Value: "bogus"}
+	rec = ts.do(http.MethodGet, "/api/v1/me", "", "")
+	if rec.Code != http.StatusUnauthorized || sessionFrom(t, rec).MaxAge >= 0 {
+		t.Fatalf("bogus cookie: %d %v", rec.Code, rec.Header())
+	}
+}
+
+func TestSecureCookieBehindHTTPSProxy(t *testing.T) {
+	ts := newTestServer(t, netip.MustParsePrefix("192.0.2.1/32"))
+	b, _ := json.Marshal(map[string]any{"setupCode": ts.code, "username": "admin", "password": password})
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/setup", strings.NewReader(string(b)))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	ts.h.ServeHTTP(rec, r)
+	if c := sessionFrom(t, rec); !c.Secure {
+		t.Fatalf("cookie should be Secure behind an HTTPS proxy: %+v", c)
+	}
+}

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>EasyBackup · 概览</title>
+<link rel="stylesheet" href="../../../web/src/styles/tokens.css">
+<link rel="stylesheet" href="../assets/mockup.css">
+</head>
+<body>
+<div class="shell" id="app"></div>
+<script src="../assets/icons.js"></script>
+<script src="../assets/data.js"></script>
+<script src="../assets/mockup.js"></script>
+<script>
+// 概览（docs/04 §2.4）：统计、需要处理、正在运行、最近运行、仓库。
+const stat = (label, v, unit, foot) =>
+  `<div class="card stat"><div class="label">${label}</div><div class="v">${v}${unit ? ` <small>${unit}</small>` : ''}</div><div class="f">${foot}</div></div>`
+
+const runRow = (r) => `<div class="tr" style="grid-template-columns:110px minmax(0,1fr) 44px 64px 86px minmax(0,1.3fr)">
+  <span>${spill(r.st)}</span>
+  <span><div class="name">${r.what}</div>${r.to ? `<div class="sub2">${r.to}</div>` : ''}</span>
+  <span class="muted">${r.trigger}</span>
+  <span class="mono">${r.start}</span>
+  <span class="mono muted">${r.dur}</span>
+  <span class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.sum}</span>
+</div>`
+
+document.getElementById('app').innerHTML = `${topbar('概览', { manageAlert: true })}
+<div class="body"><div class="page">
+  <div class="ph"><h1>概览</h1><span class="grow"></span><button class="btn">${ic('add', 's18')}新建备份任务</button></div>
+
+  <div class="stats">
+    ${stat('备份任务', 4, '/ 5 个启用', '1 个已停用')}
+    ${stat('最近 24 小时', 27, '次运行', '<span style="color:var(--eb-success)">25 成功</span> · <span style="color:var(--eb-warning)">1 有警告</span> · <span style="color:var(--eb-danger)">1 失败</span>')}
+    ${stat('仓库占用', '412', 'GB', '3 个仓库，152 个快照')}
+    ${stat('下一次运行', '15:00', '', '文档 · 每小时')}
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>需要处理</h2><span class="muted" style="font-size:13px">3 项</span></div>
+    <div style="display:flex;flex-direction:column;gap:8px;padding:14px 18px">
+      <div class="alert-bar bad">${ic('error_outline')}<span class="grow">仓库 <b>jianguoyun</b> 昨天校验失败：2 个数据包损坏。</span><a class="link">查看仓库</a></div>
+      <div class="alert-bar bad">${ic('error_outline')}<span class="grow">任务 <b>手机相册</b> 最近一次运行失败：连接 dav.jianguoyun.com 超时。</span><a class="link">查看记录</a></div>
+      <div class="alert-bar warn">${ic('warning')}<span class="grow">仓库 <b>r2-offsite</b> 还没有下载恢复凭据。仓库密码丢失后数据无法恢复。</span><a class="link">下载恢复凭据</a></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>正在运行</h2></div>
+    <div style="display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr) 170px 34px;gap:18px;align-items:center;padding:16px 18px">
+      <span><div class="name row">${'<span class="dot running"></span>'}照片</div><div class="sub2">备份到 oss-main · 第 1 / 2 个目标</div></span>
+      <span>
+        <div class="bar"><i style="width:62%"></i></div>
+        <div class="mono muted" style="margin-top:6px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">/sources/photos/2024/2024-08 旅行/IMG_20240812_183205.HEIC</div>
+      </span>
+      <span class="mono" style="text-align:right">177 / 286 GB<div class="sub2">62% · 约 11 分钟</div></span>
+      <button class="rbtn">${ic('stop', 's18')}</button>
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start">
+    <div class="card list">
+      <div class="card-head"><h2>最近运行</h2><span class="grow"></span><a class="link" style="font-size:13px">查看全部</a></div>
+      ${RUNS.map(runRow).join('')}
+    </div>
+    <div class="card list">
+      <div class="card-head"><h2>仓库</h2><span class="grow"></span><a class="link" style="font-size:13px">管理</a></div>
+      ${REPOS.map((r) => `<div class="tr" style="grid-template-columns:minmax(0,1fr) auto">
+        <span class="row" style="gap:12px"><span class="badge">${ic(r.icon, 's18')}</span><span style="min-width:0"><div class="name">${r.name}</div><div class="sub2">${r.storage} · <span class="mono">${r.size}</span> · ${r.snapshots} 个快照</div></span></span>
+        <span class="row" style="font-size:12px"><span class="dot ${status[r.check[0]][1]}"></span><span class="muted">${r.check[0] === 'success' ? '校验通过' : r.check[0] === 'failed' ? '校验失败' : '未校验'}</span></span>
+      </div>`).join('')}
+    </div>
+  </div>
+</div></div>`
+</script>
+</body>
+</html>

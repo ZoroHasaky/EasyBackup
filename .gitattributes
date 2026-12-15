@@ -1,0 +1,6 @@
+# 统一使用 LF，保证脚本在 Linux 容器中可执行
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary

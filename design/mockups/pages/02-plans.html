@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>EasyBackup · 备份任务</title>
+<link rel="stylesheet" href="../../../web/src/styles/tokens.css">
+<link rel="stylesheet" href="../assets/mockup.css">
+</head>
+<body>
+<div class="shell" id="app"></div>
+<script src="../assets/icons.js"></script>
+<script src="../assets/data.js"></script>
+<script src="../assets/mockup.js"></script>
+<script>
+// 备份任务（docs/04 §2.5）：每个任务一行，列是任务、目标、计划、上次运行、启用、操作。
+const cols = 'grid-template-columns:minmax(0,1.5fr) minmax(0,1.2fr) 150px 190px 60px 120px'
+const row = (p) => `<div class="tr" style="${cols};min-height:72px${p.enabled ? '' : ';opacity:.6'}">
+  <span class="row" style="gap:12px;align-items:flex-start">
+    <span class="dot ${p.enabled ? status[p.last[0]][1] : ''}" style="margin-top:7px"></span>
+    <span style="min-width:0"><div class="name">${p.name}</div><div class="sub2 mono">${p.sources}</div><div class="sub2">${p.files}</div></span>
+  </span>
+  <span class="row" style="flex-wrap:wrap;gap:6px">${p.targets.map(repoPill).join('')}</span>
+  <span><div>${p.schedule}</div><div class="sub2">${p.enabled ? `下次 ${p.next}` : '已停用'}</div></span>
+  <span>${spill(p.last[0], p.last[1])}</span>
+  <span><span class="switch${p.enabled ? ' on' : ''}"></span></span>
+  <span class="acts"><button class="rbtn">${ic(p.last[0] === 'running' ? 'stop' : 'play_arrow', 's18')}</button><button class="rbtn">${ic('edit', 's18')}</button><button class="rbtn">${ic('more_horiz', 's18')}</button></span>
+</div>`
+
+document.getElementById('app').innerHTML = `${topbar('备份任务', { manageAlert: true })}
+<div class="body"><div class="page">
+  <div class="ph">
+    <h1>备份任务</h1>
+    <span class="sub">共 ${PLANS.length} 个，${PLANS.filter((p) => p.enabled).length} 个启用</span>
+    <span class="grow"></span>
+    <button class="btn primary">${ic('add', 's18')}新建备份任务</button>
+  </div>
+  <div class="card list">
+    <div class="tr th" style="${cols}"><span>任务</span><span>目标</span><span>计划</span><span>上次运行</span><span>启用</span><span></span></div>
+    ${PLANS.map(row).join('')}
+  </div>
+  <p class="muted" style="margin:0;font-size:12px">一个任务可以同时备份到多个仓库，每个仓库各自保留版本。运行中的任务点停止按钮取消。</p>
+</div></div>`
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+# 本地凭据与开发数据：绝不提交
+dev/.env.local
+dev/bin/
+dev/data/
+*.local.env
+
+# Go
+/server/bin/
+*.test
+*.out
+coverage.*
+
+# Web
+node_modules/
+/web/dist/
+/server/internal/webui/dist/*
+!/server/internal/webui/dist/.keep
+*.tsbuildinfo
+
+# 编辑器与系统
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# 部署时生成（dev/fn/deploy.sh、用户自己的设置）
+/deploy/.env
+/deploy/compose.override.yaml
+/deploy/data/
+/deploy/cache/
+/deploy/restore/

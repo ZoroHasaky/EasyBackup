@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>EasyBackup · 管理 · 仓库</title>
+<link rel="stylesheet" href="../../../web/src/styles/tokens.css">
+<link rel="stylesheet" href="../assets/mockup.css">
+</head>
+<body>
+<div class="shell" id="app"></div>
+<script src="../assets/icons.js"></script>
+<script src="../assets/data.js"></script>
+<script src="../assets/mockup.js"></script>
+<script>
+// 管理 · 仓库（docs/04 §2.8）：名称和路径、存储、占用和快照数、最近一次校验、使用它的任务数；
+// 右边是恢复凭据（没有下载过时带黄色圆点）、自检、更多。
+const cols = 'grid-template-columns:minmax(0,1.6fr) 140px 130px minmax(0,1.3fr) 80px 130px'
+const row = (r) => `<div class="tr" style="${cols};min-height:72px">
+  <span class="row" style="gap:12px"><span class="badge">${ic(r.icon, 's18')}</span><span style="min-width:0"><div class="name">${r.name}</div><div class="sub2 mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.path}</div></span></span>
+  <span>${r.storage}</span>
+  <span><div class="mono">${r.size}</div><div class="sub2">${r.snapshots} 个快照</div></span>
+  <span class="row" style="align-items:flex-start"><span class="dot ${status[r.check[0]][1]}" style="margin-top:7px"></span><span style="font-size:13px" class="${r.check[0] === 'failed' ? '' : 'muted'}">${r.check[1]}</span></span>
+  <span class="muted">${r.plans} 个任务</span>
+  <span class="acts"><button class="rbtn${r.kit ? '' : ' alert'}">${ic('key', 's18')}</button><button class="rbtn">${ic('verified_user', 's18')}</button><button class="rbtn">${ic('more_horiz', 's18')}</button></span>
+</div>`
+
+document.getElementById('app').innerHTML = `${topbar('管理', { manageAlert: true })}
+<div class="body"><div class="manage">
+  ${manageAside('仓库')}
+  <section style="display:flex;flex-direction:column;gap:16px;min-width:0">
+    <header class="ws-head">
+      <div><h2>仓库</h2><p>共 ${REPOS.length} 个，占用 412 GB</p></div>
+      <span class="grow"></span>
+      <button class="btn primary">${ic('add', 's18')}新建仓库</button>
+    </header>
+    <div class="alert-bar warn">${ic('warning')}<span class="grow">仓库 <b>r2-offsite</b> 还没有下载恢复凭据。仓库密码只保存在这台机器上，丢失后备份无法恢复。</span><a class="link">下载恢复凭据</a></div>
+    <div class="card list">
+      <div class="tr th" style="${cols}"><span>仓库</span><span>存储</span><span>占用</span><span>校验</span><span>使用</span><span></span></div>
+      ${REPOS.map(row).join('')}
+    </div>
+    <p class="muted" style="margin:0;font-size:12px">仓库是标准的 restic 仓库，拿恢复凭据里的地址和密码，不经过 EasyBackup 也能用 restic 打开。清理、校验、解锁、编辑和删除在“更多”里。</p>
+  </section>
+</div></div>`
+</script>
+</body>
+</html>

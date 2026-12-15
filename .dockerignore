@@ -1,0 +1,8 @@
+**/node_modules
+design
+docs
+dev
+server/bin
+server/internal/webui/dist/*
+!server/internal/webui/dist/.keep
+*.local.env

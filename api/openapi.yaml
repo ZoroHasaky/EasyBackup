@@ -1,0 +1,328 @@
+openapi: 3.1.0
+info:
+  title: EasyBackup API
+  version: 0.1.0
+  summary: EasyBackup 服务端接口。唯一的接口定义，服务端和 Web 客户端的代码都由它生成（docs/03 §12）。
+  description: |
+    约定（docs/03 §12）：
+    - 敏感字段只写不读：密码、密钥、令牌不出现在任何响应里，响应只带“已设置”的标记。
+    - 错误统一用 ErrorResponse，客户端按 code 显示本地化文案。
+    - 耗时操作只负责放进队列，立即返回运行记录的 ID，进度从 `GET /events` 的实时推送里取。
+
+    认证（docs/03 §9）：登录后服务端写入 HttpOnly、SameSite=Strict 的 Cookie `easybackup_session`。
+    不开放 CORS；修改类请求（POST、PUT、PATCH、DELETE）必须带 `Content-Type: application/json`，否则返回 415。
+
+    尚未初始化时，除 `GET /system/info` 和 `/setup` 下的接口外都返回 503 `setup_required`。
+servers:
+  - url: /api/v1
+tags:
+  - name: system
+    description: 系统信息与设置
+  - name: setup
+    description: 初始化
+  - name: auth
+    description: 登录、会话和当前用户
+security:
+  - cookieAuth: []
+paths:
+  /system/info:
+    get:
+      tags: [system]
+      operationId: getSystemInfo
+      summary: 服务器基本信息
+      description: 无需登录。Web 据此判断是否已初始化。
+      security: []
+      responses:
+        "200":
+          description: 服务器信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemInfo"
+        default:
+          $ref: "#/components/responses/Error"
+  /setup/status:
+    get:
+      tags: [setup]
+      operationId: getSetupStatus
+      summary: 初始化向导需要的信息
+      description: 无需登录，只在尚未初始化时有内容。已初始化时只返回 setupRequired=false。
+      security: []
+      responses:
+        "200":
+          description: 初始化状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupStatus"
+        default:
+          $ref: "#/components/responses/Error"
+  /setup/verify-code:
+    post:
+      tags: [setup]
+      operationId: verifySetupCode
+      summary: 校验初始化码
+      description: |
+        初始化向导的第一步。输错计入次数，连续输错 10 次后初始化码作废，返回 403 setup_code_locked，
+        重启容器生成新的。输错时返回 400 setup_code_invalid，details.remainingAttempts 是剩余次数。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupCodeInput"
+      responses:
+        "204":
+          description: 初始化码正确
+        default:
+          $ref: "#/components/responses/Error"
+  /setup:
+    post:
+      tags: [setup]
+      operationId: setup
+      summary: 完成初始化
+      description: |
+        校验初始化码，创建管理员，保存实例名，并直接登录（写入会话 Cookie）。已初始化时返回 409 already_setup。
+        用户名不合法返回 invalid_username；密码太弱返回 weak_password，details.reason 是
+        too_short、too_long、common、same_as_username 之一。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupInput"
+      responses:
+        "200":
+          description: 初始化完成，已登录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: 登录
+      description: |
+        成功后写入会话 Cookie。用户名或密码错误返回 401 invalid_credentials；连续失败后逐步延迟，
+        15 分钟内失败 10 次锁定 15 分钟，返回 429 rate_limited，details.retryAfterSeconds 是剩余秒数。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginInput"
+      responses:
+        "200":
+          description: 已登录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: 退出登录
+      responses:
+        "204":
+          description: 已退出，会话 Cookie 已清除
+        default:
+          $ref: "#/components/responses/Error"
+  /me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: 当前用户
+      description: 未登录时返回 401 unauthorized，Web 据此判断登录状态。
+      responses:
+        "200":
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Error"
+  /me/password:
+    put:
+      tags: [auth]
+      operationId: changePassword
+      summary: 修改密码
+      description: |
+        原密码错误返回 400 wrong_password（计入登录限速）；新密码太弱返回 weak_password。
+        修改后其他会话全部注销，当前会话保留。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordInput"
+      responses:
+        "204":
+          description: 已修改
+        default:
+          $ref: "#/components/responses/Error"
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: easybackup_session
+  responses:
+    Error:
+      description: 错误。客户端按 code 显示本地化文案，不直接显示 message。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    SystemInfo:
+      type: object
+      required: [name, version, apiVersion, setupRequired]
+      properties:
+        name:
+          type: string
+          description: 实例名
+          examples: [EasyBackup]
+        version:
+          type: string
+          description: 服务器版本号（SemVer）
+          examples: [1.0.0]
+        apiVersion:
+          type: integer
+          description: API 大版本号，对应路径前缀 /api/v{apiVersion}
+          examples: [1]
+        setupRequired:
+          type: boolean
+          description: 为 true 时尚未初始化
+    SetupStatus:
+      type: object
+      required: [setupRequired]
+      properties:
+        setupRequired:
+          type: boolean
+        codeLocked:
+          type: boolean
+          description: 初始化码已因输错太多次作废，需要重启容器
+        timezone:
+          type: string
+          description: 容器的时区（TZ），只读，决定 cron 的触发时刻
+          examples: [Asia/Shanghai]
+        sourceRoot:
+          type: string
+          examples: [/sources]
+        sources:
+          type: array
+          description: 源目录的根下挂载的目录。为空时界面提示还没有挂载任何源目录
+          items:
+            $ref: "#/components/schemas/MountedDir"
+        restoreRoot:
+          type: string
+          examples: [/restore]
+        restoreWritable:
+          type: boolean
+    MountedDir:
+      type: object
+      required: [name, readOnly]
+      properties:
+        name:
+          type: string
+          description: 目录名，即挂载点在源目录的根下的名字
+          examples: [photos]
+        readOnly:
+          type: boolean
+          description: 是否只读挂载（只在 Linux 上能判断，其他平台为 false）
+    SetupCodeInput:
+      type: object
+      required: [setupCode]
+      properties:
+        setupCode:
+          type: string
+          description: 8 位初始化码，不区分大小写，可以带分隔符
+          maxLength: 32
+          examples: [ABCD-2345]
+    SetupInput:
+      type: object
+      required: [setupCode, username, password]
+      properties:
+        setupCode:
+          type: string
+          maxLength: 32
+        username:
+          type: string
+          description: 3～32 位，小写字母、数字和 . _ -，保存为小写
+          maxLength: 64
+          examples: [admin]
+        password:
+          type: string
+          description: 至少 8 位，不能是常见的弱密码，不能与用户名相同
+          maxLength: 256
+        instanceName:
+          type: string
+          description: 实例名，最多 32 个字符。不填时为 EasyBackup
+          maxLength: 128
+    LoginInput:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          maxLength: 64
+        password:
+          type: string
+          maxLength: 256
+        rememberMe:
+          type: boolean
+          description: 30 天内免登录。不勾选时会话 7 天内有活动就续期
+    ChangePasswordInput:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          maxLength: 256
+        newPassword:
+          type: string
+          maxLength: 256
+    User:
+      type: object
+      required: [id, username]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+          examples: [admin]
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            机器可读的错误码。通用错误码：bad_request（400）、unauthorized（401）、forbidden（403）、
+            not_found（404）、method_not_allowed（405）、conflict（409）、payload_too_large（413）、
+            unsupported_media_type（415）、rate_limited（429）、internal（500）、setup_required（503）。
+            业务错误码随各接口定义。
+          examples: [setup_required]
+        message:
+          type: string
+          description: 说明。restic 的报错原样放在这里，不改写
+        details:
+          type: object
+          additionalProperties: true

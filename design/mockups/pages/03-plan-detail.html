@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>EasyBackup · 任务详情</title>
+<link rel="stylesheet" href="../../../web/src/styles/tokens.css">
+<link rel="stylesheet" href="../assets/mockup.css">
+<style>
+  .kv {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 10px 14px;
+    padding: 16px 18px;
+    font-size: 13px;
+  }
+  .kv dt {
+    color: var(--eb-muted);
+  }
+  .kv dd {
+    margin: 0;
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="app"></div>
+<script src="../assets/icons.js"></script>
+<script src="../assets/data.js"></script>
+<script src="../assets/mockup.js"></script>
+<script>
+// 任务详情（docs/04 §2.6）：标题栏、概要、版本（多个目标时用分段控件切换）、最近运行。
+const SNAPS = [
+  ['2026-12-15 14:00', 'a3f9c1e2', 36, 12, '82.4 MB', false],
+  ['2026-12-15 13:00', '7be04d91', 4, 2, '1.2 MB', false],
+  ['2026-12-15 12:00', 'c18e5a07', 0, 3, '96.0 KB', false],
+  ['2026-12-15 11:00', '52d7f3b8', 11, 0, '18.7 MB', false],
+  ['2026-12-14 23:00', 'e9a412cc', 2, 5, '3.4 MB', false],
+  ['2026-12-14 00:00', '0f6b29de', 128, 40, '412 MB', true],
+  ['2026-12-08 00:00', '9c3d71a5', 64, 18, '198 MB', false],
+  ['2026-12-01 00:00', '4e28b0f3', 0, 0, '0 B', true],
+]
+const cols = 'grid-template-columns:170px 100px 150px 110px minmax(0,1fr) 120px'
+const snapRow = ([time, id, add, mod, size, pinned]) => `<div class="tr" style="${cols};min-height:54px">
+  <span class="mono" style="font-weight:600">${time}</span>
+  <span class="mono muted">${id}</span>
+  <span class="muted">新增 ${add} · 修改 ${mod}</span>
+  <span class="mono">+${size}</span>
+  <span>${pinned ? `<span class="spill run">${ic('lock', 's16')}已锁定</span>` : ''}</span>
+  <span class="acts"><button class="rbtn">${ic('restore', 's18')}</button><button class="rbtn">${ic(pinned ? 'lock_open' : 'lock', 's18')}</button><button class="rbtn">${ic('delete', 's18')}</button></span>
+</div>`
+
+document.getElementById('app').innerHTML = `${topbar('备份任务')}
+<div class="body"><div class="page">
+  <div class="ph">
+    <button class="rbtn">${ic('arrow_back', 's18')}</button>
+    <h1>文档</h1>
+    ${spill('success', '上次成功 · 14:00')}
+    <span class="switch on" style="margin-left:4px"></span><span class="muted" style="font-size:13px">已启用</span>
+    <span class="grow"></span>
+    <button class="btn">${ic('edit', 's18')}编辑</button>
+    <button class="btn primary">${ic('play_arrow', 's18')}立即运行</button>
+  </div>
+
+  <div style="display:grid;grid-template-columns:340px minmax(0,1fr);gap:16px;align-items:start">
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="card">
+        <div class="card-head"><h2>概要</h2></div>
+        <dl class="kv" style="margin:0">
+          <dt>源目录</dt><dd class="mono">/sources/documents<br>/sources/work</dd>
+          <dt>排除</dt><dd class="mono">*.tmp<br>node_modules<br>.cache</dd>
+          <dt>目标</dt><dd class="row" style="flex-wrap:wrap;gap:6px">${repoPill('oss-main')}${repoPill('jianguoyun')}</dd>
+          <dt>计划</dt><dd>每小时整点<div class="sub2">下次 今天 15:00</div></dd>
+          <dt>保留</dt><dd>最近 7 个、每天 7 个、每周 4 个、每月 6 个</dd>
+          <dt>通知</dt><dd>有警告和失败时 · 邮件、企业微信</dd>
+        </dl>
+      </div>
+      <div class="card list">
+        <div class="card-head"><h2>最近运行</h2><span class="grow"></span><a class="link" style="font-size:13px">查看全部</a></div>
+        ${[['success', '14:00', '1 分 12 秒'], ['success', '13:00', '58 秒'], ['success', '12:00', '41 秒'], ['warning', '11:00', '1 分 30 秒']]
+          .map(([s, t, d]) => `<div class="tr" style="grid-template-columns:auto 1fr auto;min-height:48px">${spill(s)}<span class="mono">今天 ${t}</span><span class="mono muted">${d}</span></div>`)
+          .join('')}
+      </div>
+    </div>
+
+    <div class="card list">
+      <div class="card-head">
+        <h2>版本</h2>
+        <span class="muted" style="font-size:13px">oss-main 上有 38 个快照</span>
+        <span class="grow"></span>
+        <div class="seg"><span class="on">oss-main</span><span>jianguoyun</span></div>
+      </div>
+      <div class="tr th" style="${cols}"><span>时间</span><span>快照</span><span>文件</span><span>新增数据</span><span></span><span></span></div>
+      ${SNAPS.map(snapRow).join('')}
+      <div class="tr" style="justify-content:center;display:flex;min-height:48px"><a class="link" style="font-size:13px">加载更多</a></div>
+    </div>
+  </div>
+</div></div>`
+</script>
+</body>
+</html>

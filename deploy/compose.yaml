@@ -1,0 +1,44 @@
+# EasyBackup 的部署方式（docs/02 §6）。使用前复制 .env.example 为 .env，按需修改；
+# 要备份的目录在下面的 volumes 里加，一行一个，挂到 /sources 下面。
+# 正式镜像发布之前从源码构建：docker compose up -d --build
+services:
+  easybackup:
+    image: ${EASYBACKUP_IMAGE:-easybackup:local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        VERSION: ${EASYBACKUP_VERSION:-0.0.0-dev}
+    container_name: easybackup
+    restart: unless-stopped
+    # 留时间给 restic 收到中断信号后释放仓库锁
+    stop_grace_period: 60s
+    ports:
+      - "${EASYBACKUP_HTTP_PORT:-8810}:8810"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      EASYBACKUP_MASTER_KEY: ${EASYBACKUP_MASTER_KEY:-}
+      EASYBACKUP_TRUSTED_PROXIES: ${EASYBACKUP_TRUSTED_PROXIES:-}
+      EASYBACKUP_LOG_LEVEL: ${EASYBACKUP_LOG_LEVEL:-info}
+    volumes:
+      - ${DATA_DIR:-./data}:/data
+      - ${CACHE_DIR:-./cache}:/cache
+      - ${RESTORE_DIR:-./restore}:/restore
+      # 要备份的目录，一行一个，默认只读。例如：
+      # - /volume1/photos:/sources/photos:ro
+      # - /volume1/documents:/sources/documents:ro
+    tmpfs:
+      - /tmp
+      # 运行时生成的 rclone 配置（含凭据），不落盘
+      - /run/easybackup:mode=0700
+    # 以 root 运行才能读取属主各异的源文件；去掉全部 capabilities 后只加回需要的几项（docs/02 §6）。
+    # 实际需要哪几项在 M3-5 实测后确定
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH, DAC_OVERRIDE, CHOWN, FOWNER]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

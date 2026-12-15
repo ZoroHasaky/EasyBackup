@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- EasyBackup：品牌蓝圆角方块上的云和向上的箭头。名称和标志待定（docs/01 Q-01） -->
+  <rect width="64" height="64" rx="17" fill="#2F6BFF"/>
+  <path fill="#FFFFFF" d="M22 46h21a10 10 0 0 0 1.6-19.9A13 13 0 0 0 19.6 30 8 8 0 0 0 22 46Z"/>
+  <path fill="none" stroke="#2F6BFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" d="M32 42V30m-5.5 5.5L32 30l5.5 5.5"/>
+</svg>

@@ -1,0 +1,32 @@
+/* 全局基础样式。颜色、字号都取自 tokens.css。 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font: var(--eb-fs-body) / var(--eb-lh-body) var(--eb-font);
+  color: var(--eb-text);
+  background: var(--eb-canvas);
+  -webkit-font-smoothing: antialiased;
+  /* 页面本身不滚动，由各页面里面的区域滚动，顶栏和标题栏始终可见 */
+  overflow: hidden;
+}
+
+a {
+  color: inherit;
+}
+
+/* 用键盘移动焦点时显示描边，鼠标点击时不显示 */
+:focus-visible {
+  outline: 2px solid var(--eb-primary);
+  outline-offset: 2px;
+}

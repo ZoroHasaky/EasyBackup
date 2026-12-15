@@ -1,0 +1,11 @@
+# 由 queries/*.sql 生成 store 包（docs/02 §4.3：sqlc，不用 ORM）。修改后执行 go generate ./...
+version: "2"
+sql:
+  - engine: sqlite
+    schema: migrations
+    queries: queries
+    gen:
+      go:
+        package: store
+        out: store
+        emit_empty_slices: true
