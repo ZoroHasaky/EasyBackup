@@ -1,0 +1,20 @@
+# M5 验收用的 OpenList（docs/05 §8）。和 test/compose.yaml 一起用。
+# 管理员密码由 OPENLIST_ADMIN_PASSWORD 在首次启动时设置；验收脚本经 OpenList 的接口添加本地存储（/srv/local），
+# 再给 admin 打开 WebDAV 的权限。EasyBackup 用 http://openlist:5244/dav 访问。
+services:
+  openlist:
+    image: openlistteam/openlist:${OPENLIST_VERSION:-v4.2.10}
+    profiles: !reset []
+    container_name: ${OPENLIST_CONTAINER:-openlist-m5}
+    ports: !reset []
+    environment:
+      OPENLIST_ADMIN_PASSWORD: ${OPENLIST_ADMIN_PASSWORD:-eb-openlist-pass-123}
+    volumes:
+      - eb-openlist:/opt/openlist/data
+      - eb-openlist-local:/srv/local
+  easybackup:
+    depends_on: [openlist]
+
+volumes:
+  eb-openlist:
+  eb-openlist-local:

@@ -43,3 +43,28 @@ services:
       options:
         max-size: 10m
         max-file: "3"
+
+  # 国内网盘（百度网盘、阿里云盘、115、夸克、天翼云盘……）经 OpenList 的 WebDAV 接入（docs/03 §2.1）。
+  # 需要时启用：docker compose --profile openlist up -d，然后打开 http://<NAS>:5244，按页面上的安装向导设置管理员；
+  # 也可以在 .env 里设置 OPENLIST_ADMIN_PASSWORD，首次启动时直接建好用户 admin（v4.2.10 的行为，以源码为准）。
+  # 在 OpenList 里挂载网盘，再到 EasyBackup 里添加“国内网盘（OpenList）”类型的存储，地址用默认的 http://openlist:5244/dav
+  openlist:
+    image: openlistteam/openlist:${OPENLIST_VERSION:-v4.2.10}
+    container_name: openlist
+    profiles: [openlist]
+    restart: unless-stopped
+    # 镜像默认以 uid 1001 运行，数据目录要对它可写；用 root 运行省去改目录属主
+    user: "0:0"
+    ports:
+      - "${OPENLIST_PORT:-5244}:5244"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      UMASK: "022"
+      OPENLIST_ADMIN_PASSWORD: ${OPENLIST_ADMIN_PASSWORD:-}
+    volumes:
+      - ${OPENLIST_DIR:-./openlist}:/opt/openlist/data
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

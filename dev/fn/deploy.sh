@@ -4,6 +4,7 @@
 #   例：bash deploy.sh /vol1/1000/easybackup-ci/m1 18810 test  临时的验收实例，带 S3、WebDAV 测试端点（deploy/test/compose.yaml）
 #       bash deploy.sh /vol1/1000/easybackup-ci/m3 18810 m3    同上，另外以可写方式挂载 /sources/m3（M3 验收）
 #       bash deploy.sh /vol1/1000/easybackup-ci/m4 18810 m4    同 test，另外带 Mailpit 和回显服务（M4 验收，deploy/test/m4.yaml）
+#       bash deploy.sh /vol1/1000/easybackup-ci/m5 18810 m5    同 test，另外带 OpenList（M5 验收，deploy/test/m5.yaml）
 #       bash deploy.sh /vol1/1000/easybackup 8810              供用户试用的长期实例
 # 代码包由开发机上的 dev/fn/push.sh 生成，上传到 /vol1/1000/easybackup-ci/easybackup-src.tar.gz。
 # 构建很慢，进展追加到 <实例目录>.status，用 tail 查看，不要让远程命令一直挂着。
@@ -22,9 +23,11 @@ NAME="easybackup-$(basename "$W")"
 log() { echo "$(date +%T) $*" >> "$S"; }
 files="-f compose.yaml -f compose.override.yaml"
 # test：带 S3、WebDAV 测试端点；m3：同时把 $W/sources/m3 以可写方式挂到 /sources/m3（恢复到原位置的验收）
-{ [ "$WITH_TEST" = test ] || [ "$WITH_TEST" = m3 ] || [ "$WITH_TEST" = m4 ]; } && files="$files -f test/compose.yaml"
+{ [ "$WITH_TEST" = test ] || [ "$WITH_TEST" = m3 ] || [ "$WITH_TEST" = m4 ] || [ "$WITH_TEST" = m5 ]; } && files="$files -f test/compose.yaml"
 # m4：另外带 Mailpit 和回显服务
 [ "$WITH_TEST" = m4 ] && files="$files -f test/m4.yaml"
+# m5：另外带 OpenList
+[ "$WITH_TEST" = m5 ] && files="$files -f test/m5.yaml"
 # <实例目录>/compose.local.yaml 由用户自己维护（例如挂载要备份的真实目录），每次部署都带上，不会被覆盖
 [ -f "$W/compose.local.yaml" ] && files="$files -f $W/compose.local.yaml"
 dc() { sg docker -c "cd '$W/src/deploy' && docker compose -p '$NAME' $files $*"; }

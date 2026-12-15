@@ -246,6 +246,7 @@ const secretPlaceholder = computed(() => (editing.value ? t('storages.keepSecret
           <li>{{ t('storages.openlist.step3') }}</li>
           <li>{{ t('storages.openlist.step4') }}</li>
         </ol>
+        <p class="guide-note">{{ t('storages.openlist.note') }}</p>
       </NAlert>
       <NAlert v-if="type === 'rclone'" type="info" :show-icon="false" class="guide" data-test="rclone-guide">
         <div class="guide-title">{{ t('storages.rclone.guideTitle') }}</div>
@@ -258,6 +259,15 @@ const secretPlaceholder = computed(() => (editing.value ? t('storages.keepSecret
           </li>
           <li>{{ t('storages.rclone.step4') }}</li>
         </ol>
+        <details class="providers" data-test="rclone-providers">
+          <summary>{{ t('storages.rclone.providers') }}</summary>
+          <ul>
+            <li>{{ t('storages.rclone.onedrive') }}</li>
+            <li>{{ t('storages.rclone.drive') }}</li>
+            <li>{{ t('storages.rclone.dropbox') }}</li>
+          </ul>
+        </details>
+        <p class="guide-note">{{ t('storages.rclone.tokenNote') }}</p>
       </NAlert>
 
       <NFormItem :label="t('storages.name')">
@@ -491,6 +501,23 @@ const secretPlaceholder = computed(() => (editing.value ? t('storages.keepSecret
 }
 .guide-title {
   font-weight: 600;
+}
+.guide-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.providers {
+  margin-top: 6px;
+}
+.providers summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.providers ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  line-height: 1.7;
 }
 .guide code,
 .mono :deep(textarea) {
