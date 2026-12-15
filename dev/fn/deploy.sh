@@ -47,6 +47,9 @@ fi
 # fn 连 dl-cdn.alpinelinux.org 经常超时，用阿里云的镜像（旧的 .env 里没有这一项时补上）
 grep -q '^ALPINE_MIRROR=' "$W/.env" || echo 'ALPINE_MIRROR=' >> "$W/.env"
 sed -i 's|^ALPINE_MIRROR=$|ALPINE_MIRROR=mirrors.aliyun.com|' "$W/.env"
+# OpenList 的数据放在实例目录下（src 每次部署都会清空）。要随实例一起启动 OpenList，在 $W/.env 里加 COMPOSE_PROFILES=openlist
+grep -q '^OPENLIST_DIR=' "$W/.env" || echo "OPENLIST_DIR=$W/openlist" >> "$W/.env"
+sed -i "s|^OPENLIST_DIR=\./openlist$|OPENLIST_DIR=$W/openlist|" "$W/.env"
 cp "$W/.env" .env
 # 示例源目录：验收时检查初始化向导能列出它们、只读挂载生效
 mkdir -p "$W/data" "$W/cache" "$W/restore" "$W/sources/photos" "$W/sources/documents"
