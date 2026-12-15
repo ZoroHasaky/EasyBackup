@@ -1182,6 +1182,21 @@ paths:
                 $ref: "#/components/schemas/Overview"
         default:
           $ref: "#/components/responses/Error"
+  /system/status:
+    get:
+      tags: [system]
+      operationId: getSystemStatus
+      summary: 系统页的实例、目录和主密钥信息
+      description: 目录占用最多统计 3 秒，没统计完时 complete 为 false，大小是已经统计到的部分。
+      responses:
+        "200":
+          description: 系统状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatus"
+        default:
+          $ref: "#/components/responses/Error"
 components:
   parameters:
     SnapshotId:
@@ -2231,6 +2246,59 @@ components:
           type: string
           format: date-time
           description: 运行或校验的时间
+    SystemStatus:
+      type: object
+      required: [version, resticVersion, rcloneVersion, timezone, sourceRoot, sources, restoreRoot, restoreWritable, restoreFree, dataDir, data, cacheDir, cache, masterKeySource]
+      properties:
+        version:
+          type: string
+        resticVersion:
+          type: string
+        rcloneVersion:
+          type: string
+        timezone:
+          type: string
+          description: 容器的 TZ，只读
+        sourceRoot:
+          type: string
+        sources:
+          type: array
+          description: 源目录的根下挂载的目录
+          items:
+            $ref: "#/components/schemas/MountedDir"
+        restoreRoot:
+          type: string
+        restoreWritable:
+          type: boolean
+        restoreFree:
+          type: integer
+          format: int64
+          description: 恢复目录所在文件系统的可用空间（字节），读不到时是 -1
+        dataDir:
+          type: string
+        data:
+          $ref: "#/components/schemas/DirUsage"
+        cacheDir:
+          type: string
+        cache:
+          $ref: "#/components/schemas/DirUsage"
+        masterKeySource:
+          type: string
+          enum: [env, file, generated, data_dir]
+          description: 主密钥来自环境变量、密钥文件，还是数据目录里的 master.key（首次启动时生成）
+    DirUsage:
+      type: object
+      required: [size, complete, free]
+      properties:
+        size:
+          type: integer
+          format: int64
+        complete:
+          type: boolean
+        free:
+          type: integer
+          format: int64
+          description: 所在文件系统的可用空间，读不到时是 -1
     User:
       type: object
       required: [id, username]

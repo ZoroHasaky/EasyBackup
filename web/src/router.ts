@@ -10,9 +10,7 @@ declare module 'vue-router' {
   }
 }
 
-const placeholder = () => import('./views/PlaceholderView.vue')
-
-// 页面清单见 docs/04 §2.1。还没有做的页面先用占位页，后续里程碑逐个替换。
+// 页面清单见 docs/04 §2.1。
 export function createAppRouter(): Router {
   const router = createRouter({
     history: createWebHistory(),
@@ -63,7 +61,12 @@ export function createAppRouter(): Router {
             component: () => import('./views/NotificationsView.vue'),
             meta: { manage: true },
           },
-          { path: 'system', name: 'system', component: placeholder, meta: { manage: true } },
+          {
+            path: 'system',
+            name: 'system',
+            component: () => import('./views/SystemView.vue'),
+            meta: { manage: true },
+          },
           { path: 'account', name: 'account', component: () => import('./views/AccountView.vue') },
         ],
       },

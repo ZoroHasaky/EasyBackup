@@ -49,6 +49,10 @@ type Deps struct {
 	RestoreRoot string
 	// Timezone 是容器的 TZ，只读
 	Timezone string
+	// DataDir、CacheDir、KeySource 在系统页显示（docs/04 §2.10）
+	DataDir   string
+	CacheDir  string
+	KeySource string
 }
 
 // Server 实现由 api/openapi.yaml 生成的 StrictServerInterface。
@@ -65,6 +69,9 @@ type Server struct {
 	sourceRoot  string
 	restoreRoot string
 	timezone    string
+	dataDir     string
+	cacheDir    string
+	keySource   string
 	// loc 是 timezone 对应的时区，cron 的预览按它计算，与调度器一致（docs/03 §5.1）
 	loc *time.Location
 }
@@ -79,7 +86,8 @@ func NewServer(d Deps) *Server {
 		loc, tz = time.UTC, "UTC"
 	}
 	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, repos: d.Repos, plans: d.Plans, notify: d.Notify, engine: d.Engine, broker: d.Events, log: d.Log,
-		sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz, loc: loc}
+		sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz, loc: loc,
+		dataDir: d.DataDir, cacheDir: d.CacheDir, keySource: d.KeySource}
 }
 
 func (s *Server) GetSystemInfo(ctx context.Context, _ GetSystemInfoRequestObject) (GetSystemInfoResponseObject, error) {

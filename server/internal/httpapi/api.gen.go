@@ -367,6 +367,30 @@ func (e StorageType) Valid() bool {
 	}
 }
 
+// Defines values for SystemStatusMasterKeySource.
+const (
+	DataDir   SystemStatusMasterKeySource = "data_dir"
+	Env       SystemStatusMasterKeySource = "env"
+	File      SystemStatusMasterKeySource = "file"
+	Generated SystemStatusMasterKeySource = "generated"
+)
+
+// Valid indicates whether the value is a known member of the SystemStatusMasterKeySource enum.
+func (e SystemStatusMasterKeySource) Valid() bool {
+	switch e {
+	case DataDir:
+		return true
+	case Env:
+		return true
+	case File:
+		return true
+	case Generated:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WebdavConfigVendor.
 const (
 	WebdavConfigVendorFastmail       WebdavConfigVendor = "fastmail"
@@ -472,6 +496,15 @@ type DirListing struct {
 
 	// Root 根目录在容器里的绝对路径，例如 /sources
 	Root string `json:"root"`
+}
+
+// DirUsage defines model for DirUsage.
+type DirUsage struct {
+	Complete bool `json:"complete"`
+
+	// Free 所在文件系统的可用空间，读不到时是 -1
+	Free int64 `json:"free"`
+	Size int64 `json:"size"`
 }
 
 // ErrorBody defines model for ErrorBody.
@@ -1179,6 +1212,35 @@ type SystemInfo struct {
 	Version string `json:"version"`
 }
 
+// SystemStatus defines model for SystemStatus.
+type SystemStatus struct {
+	Cache    DirUsage `json:"cache"`
+	CacheDir string   `json:"cacheDir"`
+	Data     DirUsage `json:"data"`
+	DataDir  string   `json:"dataDir"`
+
+	// MasterKeySource 主密钥来自环境变量、密钥文件，还是数据目录里的 master.key（首次启动时生成）
+	MasterKeySource SystemStatusMasterKeySource `json:"masterKeySource"`
+	RcloneVersion   string                      `json:"rcloneVersion"`
+	ResticVersion   string                      `json:"resticVersion"`
+
+	// RestoreFree 恢复目录所在文件系统的可用空间（字节），读不到时是 -1
+	RestoreFree     int64  `json:"restoreFree"`
+	RestoreRoot     string `json:"restoreRoot"`
+	RestoreWritable bool   `json:"restoreWritable"`
+	SourceRoot      string `json:"sourceRoot"`
+
+	// Sources 源目录的根下挂载的目录
+	Sources []MountedDir `json:"sources"`
+
+	// Timezone 容器的 TZ，只读
+	Timezone string `json:"timezone"`
+	Version  string `json:"version"`
+}
+
+// SystemStatusMasterKeySource 主密钥来自环境变量、密钥文件，还是数据目录里的 master.key（首次启动时生成）
+type SystemStatusMasterKeySource string
+
 // TestResult defines model for TestResult.
 type TestResult struct {
 	DurationMs int64 `json:"durationMs"`
@@ -1508,6 +1570,9 @@ type ServerInterface interface {
 	// GetSystemInfo 服务器基本信息
 	// (GET /system/info)
 	GetSystemInfo(w http.ResponseWriter, r *http.Request)
+	// GetSystemStatus 系统页的实例、目录和主密钥信息
+	// (GET /system/status)
+	GetSystemStatus(w http.ResponseWriter, r *http.Request)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -1870,6 +1935,12 @@ func (_ Unimplemented) TestStorage(w http.ResponseWriter, r *http.Request, id Id
 // GetSystemInfo 服务器基本信息
 // (GET /system/info)
 func (_ Unimplemented) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetSystemStatus 系统页的实例、目录和主密钥信息
+// (GET /system/status)
+func (_ Unimplemented) GetSystemStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3339,6 +3410,20 @@ func (siw *ServerInterfaceWrapper) GetSystemInfo(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetSystemStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetSystemStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSystemStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -3632,6 +3717,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/overview", wrapper.GetOverview)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/system/status", wrapper.GetSystemStatus)
 	})
 
 	return r
@@ -5938,6 +6026,44 @@ func (response GetSystemInfodefaultJSONResponse) VisitGetSystemInfoResponse(w ht
 	return err
 }
 
+type GetSystemStatusRequestObject struct {
+}
+
+type GetSystemStatusResponseObject interface {
+	VisitGetSystemStatusResponse(w http.ResponseWriter) error
+}
+
+type GetSystemStatus200JSONResponse SystemStatus
+
+func (response GetSystemStatus200JSONResponse) VisitGetSystemStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemStatusdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetSystemStatusdefaultJSONResponse) VisitGetSystemStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// Login 登录
@@ -6120,6 +6246,9 @@ type StrictServerInterface interface {
 	// GetSystemInfo 服务器基本信息
 	// (GET /system/info)
 	GetSystemInfo(ctx context.Context, request GetSystemInfoRequestObject) (GetSystemInfoResponseObject, error)
+	// GetSystemStatus 系统页的实例、目录和主密钥信息
+	// (GET /system/status)
+	GetSystemStatus(ctx context.Context, request GetSystemStatusRequestObject) (GetSystemStatusResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -7817,6 +7946,30 @@ func (sh *strictHandler) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetSystemInfoResponseObject); ok {
 		if err := validResponse.VisitGetSystemInfoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSystemStatus operation middleware
+func (sh *strictHandler) GetSystemStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetSystemStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSystemStatus(ctx, request.(GetSystemStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSystemStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSystemStatusResponseObject); ok {
+		if err := validResponse.VisitGetSystemStatusResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

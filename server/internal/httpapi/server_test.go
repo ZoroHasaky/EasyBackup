@@ -84,7 +84,8 @@ func newTestServer(t *testing.T, trusted ...netip.Prefix) *testServer {
 	sched := scheduler.New(time.UTC, quiet)
 	plans := plan.NewService(d, repos, eng, sched, broker, quiet, src)
 	nt := notify.NewService(d, box, &logging.Secrets{}, quiet)
-	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Repos: repos, Plans: plans, Notify: nt, Engine: eng, Events: broker, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
+	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Repos: repos, Plans: plans, Notify: nt, Engine: eng, Events: broker, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai",
+		DataDir: dir, CacheDir: filepath.Join(dir, "cache"), KeySource: "generated"})
 	return &testServer{s: s, engine: eng, h: NewRouter(s, trusted), code: code}
 }
 
@@ -573,6 +574,18 @@ func TestNotifyAPI(t *testing.T) {
 	}
 	if rec := ts.json(http.MethodGet, base, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("get deleted: %d", rec.Code)
+	}
+}
+
+func TestSystemStatus(t *testing.T) {
+	ts := newTestServer(t)
+	ts.setup(t)
+	rec := ts.do(http.MethodGet, "/api/v1/system/status", "", "")
+	var st SystemStatus
+	json.Unmarshal(rec.Body.Bytes(), &st)
+	if rec.Code != http.StatusOK || st.Timezone != "Asia/Shanghai" || st.MasterKeySource != "generated" || len(st.Sources) != 1 ||
+		st.Sources[0].Name != "photos" || !st.Data.Complete || st.Data.Size == 0 || !st.RestoreWritable {
+		t.Fatalf("status: %d %s", rec.Code, rec.Body)
 	}
 }
 

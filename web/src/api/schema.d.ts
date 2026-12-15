@@ -1013,6 +1013,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 系统页的实例、目录和主密钥信息
+         * @description 目录占用最多统计 3 秒，没统计完时 complete 为 false，大小是已经统计到的部分。
+         */
+        get: operations["getSystemStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1631,6 +1651,42 @@ export interface components {
              * @description 运行或校验的时间
              */
             at?: string;
+        };
+        SystemStatus: {
+            version: string;
+            resticVersion: string;
+            rcloneVersion: string;
+            /** @description 容器的 TZ，只读 */
+            timezone: string;
+            sourceRoot: string;
+            /** @description 源目录的根下挂载的目录 */
+            sources: components["schemas"]["MountedDir"][];
+            restoreRoot: string;
+            restoreWritable: boolean;
+            /**
+             * Format: int64
+             * @description 恢复目录所在文件系统的可用空间（字节），读不到时是 -1
+             */
+            restoreFree: number;
+            dataDir: string;
+            data: components["schemas"]["DirUsage"];
+            cacheDir: string;
+            cache: components["schemas"]["DirUsage"];
+            /**
+             * @description 主密钥来自环境变量、密钥文件，还是数据目录里的 master.key（首次启动时生成）
+             * @enum {string}
+             */
+            masterKeySource: "env" | "file" | "generated" | "data_dir";
+        };
+        DirUsage: {
+            /** Format: int64 */
+            size: number;
+            complete: boolean;
+            /**
+             * Format: int64
+             * @description 所在文件系统的可用空间，读不到时是 -1
+             */
+            free: number;
         };
         User: {
             /** Format: uuid */
@@ -3094,6 +3150,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSystemStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 系统状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemStatus"];
                 };
             };
             default: components["responses"]["Error"];

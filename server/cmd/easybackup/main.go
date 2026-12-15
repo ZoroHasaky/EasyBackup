@@ -190,6 +190,7 @@ func serve() error {
 	server := httpapi.NewServer(httpapi.Deps{
 		DB: database, Auth: authSvc, Storages: storages, Repos: repos, Plans: plans, Notify: notifier, Engine: eng, Events: broker, Log: log,
 		SourceRoot: cfg.SourceRoot, RestoreRoot: cfg.RestoreRoot, Timezone: os.Getenv("TZ"),
+		DataDir: cfg.DataDir, CacheDir: cfg.CacheDir, KeySource: string(keySource),
 	})
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr(),
