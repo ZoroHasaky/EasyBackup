@@ -28,12 +28,13 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X easybackup/internal/vers
 
 # restic、rclone 固定版本。升级时改版本号和下面的 SHA-256（取自官方发布页的 SHA256SUMS），
 # 单独提交，并跑完解析测试和集成测试（docs/02 §3、§4.5）。
-# rclone 从 GitHub 的发布页下载：与 downloads.rclone.org 是同一个文件（SHA-256 相同），fn 上连后者经常中途断开
+# rclone 从 GitHub 的发布页下载：与 downloads.rclone.org 是同一个文件（SHA-256 相同），fn 上连后者经常中途断开。
+# 下载和解压只用 alpine 自带的 busybox（wget、unzip、bunzip2），不 apk add：Alpine 的软件源在 fn 上时常连不上。
+# 国内构建时可以用 --build-arg ALPINE_MIRROR=mirrors.ustc.edu.cn 换运行阶段 apk 的源
 FROM alpine:3.23 AS engines
 ARG TARGETARCH
 ARG RESTIC_VERSION=0.20.0
 ARG RCLONE_VERSION=1.76.1
-RUN apk add --no-cache curl unzip
 WORKDIR /tmp/e
 RUN set -eux; \
     case "${TARGETARCH:-amd64}" in \
@@ -45,7 +46,7 @@ RUN set -eux; \
     esac; \
     arch="${TARGETARCH:-amd64}"; \
     mkdir -p /out; \
-    get() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$1" "$2"; }; \
+    get() { for i in 1 2 3 4 5; do wget -q -O "$1" "$2" && return 0; echo "retry $i: $2"; sleep 3; done; return 1; }; \
     get restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_${arch}.bz2"; \
     echo "${restic_sha}  restic.bz2" | sha256sum -c -; \
     bunzip2 restic.bz2; install -m 0755 restic /out/restic; \
@@ -54,8 +55,10 @@ RUN set -eux; \
     unzip -q rclone.zip; install -m 0755 "rclone-v${RCLONE_VERSION}-linux-${arch}/rclone" /out/rclone
 
 FROM alpine:3.23
+ARG ALPINE_MIRROR=
+RUN if [ -n "$ALPINE_MIRROR" ]; then sed -i "s#dl-cdn.alpinelinux.org#$ALPINE_MIRROR#g" /etc/apk/repositories; fi
 # tini 做 1 号进程，把停止信号转给 easybackup，restic 有时间释放仓库锁（docs/02 §6）
-RUN apk add --no-cache tini ca-certificates tzdata
+RUN for i in 1 2 3 4 5; do apk add --no-cache tini ca-certificates tzdata && exit 0; sleep 5; done; exit 1
 COPY --from=engines /out/restic /usr/local/bin/restic
 COPY --from=engines /out/rclone /usr/local/bin/rclone
 COPY --from=server /out/easybackup /usr/local/bin/easybackup
