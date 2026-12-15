@@ -111,6 +111,21 @@ func (r *Repo) Probe(ctx context.Context) error {
 	return r.run(ctx, []string{"cat", "config"}, nil)
 }
 
+// RepoConfig 是 restic cat config 的输出。
+type RepoConfig struct {
+	Version int    `json:"version"`
+	ID      string `json:"id"`
+}
+
+// Config 读取仓库的配置（restic cat config）。退出码的含义同 Probe：10 是没有仓库，12 是密码不对。
+func (r *Repo) Config(ctx context.Context) (*RepoConfig, error) {
+	var c RepoConfig
+	if err := r.runJSON(ctx, []string{"cat", "config"}, &c); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
 // Init 初始化仓库，返回 restic 的仓库 ID。
 func (r *Repo) Init(ctx context.Context) (string, error) {
 	var id string

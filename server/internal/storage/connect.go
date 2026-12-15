@@ -202,3 +202,17 @@ func WithToken(rcloneText, token string) (string, error) {
 	}
 	return b.String(), nil
 }
+
+// RcloneConf 返回这个存储的 rclone 配置段文本（[eb] 一段），写进恢复凭据，用户可以直接保存成 rclone.conf（docs/03 §3.4）。
+func (s *Storage) RcloneConf(ctx context.Context, rclonePath string) (string, error) {
+	sec, err := s.section(ctx, rclone.Obscurer{Path: rclonePath})
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "[%s]\n", rclone.Remote)
+	for _, k := range sec.Keys {
+		fmt.Fprintf(&b, "%s = %s\n", k, sec.Values[k])
+	}
+	return b.String(), nil
+}

@@ -1,0 +1,272 @@
+package repository
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"easybackup/internal/apierr"
+	"easybackup/internal/db"
+	"easybackup/internal/engine"
+	"easybackup/internal/events"
+	"easybackup/internal/logging"
+	"easybackup/internal/restic"
+	"easybackup/internal/secrets"
+	"easybackup/internal/storage"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func code(err error) string {
+	var e *apierr.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
+}
+
+func bin(name string) string {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	p, _ := filepath.Abs(filepath.Join("..", "..", "..", "dev", "bin", name))
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
+}
+
+type fixture struct {
+	svc      *Service
+	storages *storage.Service
+	engine   *engine.Engine
+	db       *db.DB
+	dbPath   string
+	logDir   string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "easybackup.db")
+	d, err := db.Open(context.Background(), path, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, _ := secrets.NewBox(bytes.Repeat([]byte{9}, secrets.MasterKeySize))
+	sec := &logging.Secrets{}
+	e := storage.Engines{Restic: bin("restic"), Rclone: bin("rclone"), RunDir: filepath.Join(dir, "run"), CacheDir: filepath.Join(dir, "cache")}
+	st := storage.NewService(d, box, sec, e, &restic.Runner{Path: e.Restic}, quiet)
+	ev := events.New()
+	logDir := filepath.Join(dir, "logs", "runs")
+	eng := engine.New(d, ev, sec, quiet, engine.Options{LogDir: logDir})
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := eng.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); eng.Wait(); d.Close() })
+	svc := NewService(d, box, sec, st, eng, ev, quiet)
+	svc.ResticVersion, svc.RcloneVersion = "restic 0.20.0", "rclone v1.76.1"
+	return &fixture{svc: svc, storages: st, engine: eng, db: d, dbPath: path, logDir: logDir}
+}
+
+func TestGeneratePassword(t *testing.T) {
+	a, b := GeneratePassword(), GeneratePassword()
+	if len(a) != 32 || a == b || strings.ContainsAny(a, "0OIl1") {
+		t.Fatalf("%q %q", a, b)
+	}
+}
+
+func TestKitText(t *testing.T) {
+	st := &storage.Storage{Type: storage.TypeS3, Config: storage.Config{Endpoint: "https://oss-cn-hangzhou.aliyuncs.com", Region: "oss-cn-hangzhou",
+		Bucket: "nas", AccessKey: "AKID", BucketLookup: "dns"}, Secret: storage.Secret{SecretKey: "wJalr-secret"}}
+	text := Kit{InstanceName: "家里的 NAS", RepoName: "oss-main", RepoURL: "s3:https://oss-cn-hangzhou.aliyuncs.com/nas/photos", Password: "pw-1234567890",
+		Storage: st, ResticVersion: "restic 0.20.0", GeneratedAt: "2026-12-15"}.Text()
+	for _, want := range []string{"pw-1234567890", "wJalr-secret", "AKID", "export RESTIC_REPOSITORY='s3:https://oss-cn-hangzhou.aliyuncs.com/nas/photos'",
+		"restic -o s3.bucket-lookup=dns -o s3.region=oss-cn-hangzhou snapshots", "restore latest"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("kit is missing %q", want)
+		}
+	}
+}
+
+// 集成测试：连本机的测试端点（bash dev/endpoints.sh start），用真实的 restic 和 rclone。
+func endpoints(t *testing.T) {
+	t.Helper()
+	if bin("restic") == "" || bin("rclone") == "" {
+		t.Skip("dev/bin not downloaded (bash dev/get-engines.sh)")
+	}
+	for _, u := range []string{"http://127.0.0.1:19000/", "http://127.0.0.1:19001/"} {
+		resp, err := http.Get(u)
+		if err != nil {
+			t.Skip("test endpoints not running (bash dev/endpoints.sh start)")
+		}
+		resp.Body.Close()
+	}
+}
+
+func waitRun(t *testing.T, e *engine.Engine, id string) *engine.Record {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for time.Now().Before(deadline) {
+		r, err := e.Get(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Status != engine.StatusQueued && r.Status != engine.StatusRunning {
+			return r
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("run did not finish")
+	return nil
+}
+
+func TestRepositoryLifecycle(t *testing.T) {
+	endpoints(t)
+	ctx := context.Background()
+	unique := time.Now().Format("150405.000")
+	for _, tc := range []struct {
+		name string
+		st   *storage.Storage
+	}{
+		{"s3", &storage.Storage{Name: "s3", Type: storage.TypeS3, Config: storage.Config{Preset: "minio", Endpoint: "http://127.0.0.1:19000",
+			Bucket: "eb-test", AccessKey: "eb-test-key"}, Secret: storage.Secret{SecretKey: "eb-test-secret-123"}, BasePath: "it"}},
+		{"webdav", &storage.Storage{Name: "dav", Type: storage.TypeWebDAV, Config: storage.Config{URL: "http://127.0.0.1:19001", User: "eb-dav"},
+			Secret: storage.Secret{Password: "eb-dav-pass-123"}, BasePath: "it"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			st, err := f.storages.Create(ctx, tc.st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "repo-" + strings.ReplaceAll(unique, ".", "-")
+			pw := GeneratePassword()
+
+			// 检查：还没有仓库
+			p, err := f.svc.Probe(ctx, st.ID, path, pw)
+			if err != nil || p.State != ProbeEmpty {
+				t.Fatalf("probe empty: %+v %v", p, err)
+			}
+			// 新建：初始化
+			r, created, err := f.svc.Create(ctx, CreateRequest{Name: "repo", StorageID: st.ID, Path: path, Password: pw})
+			if err != nil || !created || len(r.ResticID) != 64 {
+				t.Fatalf("create: %+v %v %v", r, created, err)
+			}
+			if _, _, err := f.svc.Create(ctx, CreateRequest{Name: "repo", StorageID: st.ID, Path: path + "x", Password: pw}); !errors.Is(err, ErrNameTaken) {
+				t.Fatalf("duplicate name: %v", err)
+			}
+			if _, _, err := f.svc.Create(ctx, CreateRequest{Name: "other", StorageID: st.ID, Path: path, Password: pw}); !errors.Is(err, ErrPathTaken) {
+				t.Fatalf("duplicate path: %v", err)
+			}
+
+			// 自检：放进队列，备份、恢复比对、删除
+			runID, err := f.svc.StartSelftest(ctx, r.ID, engine.TriggerManual)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := waitRun(t, f.engine, runID)
+			if rec.Status != engine.StatusSuccess {
+				log, _ := os.ReadFile(filepath.Join(f.logDir, runID+".log"))
+				t.Fatalf("selftest %s: %s\n%s", rec.Status, rec.Error, log)
+			}
+			if !strings.Contains(string(rec.Summary), `"name":"restore","ok":true`) {
+				t.Fatalf("summary %s", rec.Summary)
+			}
+
+			// 检查：已有仓库；密码不对
+			if p, _ := f.svc.Probe(ctx, st.ID, path, pw); p.State != ProbeExisting {
+				t.Fatalf("probe existing: %+v", p)
+			}
+			if p, _ := f.svc.Probe(ctx, st.ID, path, "not-the-password"); p.State != ProbeWrongPassword {
+				t.Fatalf("probe wrong password: %+v", p)
+			}
+
+			// 恢复凭据：按里面写的方式，用原版 restic 能打开这个仓库（M1 验收）
+			text, filename, err := f.svc.Kit(ctx, r.ID)
+			if err != nil || !strings.HasPrefix(filename, "easybackup-recovery-") || !strings.Contains(text, pw) {
+				t.Fatalf("kit: %v %q", err, filename)
+			}
+			stockRestic(t, text, st, path, pw)
+			if r, _ := f.svc.Get(ctx, r.ID); r.KitDownloadedAt == nil {
+				t.Fatal("kit download not recorded")
+			}
+
+			// 删除记录后，用同一个密码再连接，是“已有仓库”
+			if err := f.svc.Delete(ctx, r.ID); err != nil {
+				t.Fatal(err)
+			}
+			r2, created, err := f.svc.Create(ctx, CreateRequest{Name: "again", StorageID: st.ID, Path: path, Password: pw})
+			if err != nil || created || r2.ResticID != r.ResticID {
+				t.Fatalf("connect existing: %+v %v %v", r2, created, err)
+			}
+			if _, _, err := f.svc.Create(ctx, CreateRequest{Name: "wrong", StorageID: st.ID, Path: path + "/../" + path, Password: pw}); err == nil {
+				t.Fatal("path with .. accepted")
+			}
+
+			// 数据库文件里搜不到仓库密码和存储密钥的明文（M1 验收）
+			f.db.Close()
+			for _, p := range []string{f.dbPath, f.dbPath + "-wal"} {
+				b, _ := os.ReadFile(p)
+				for _, secret := range []string{pw, "eb-test-secret-123", "eb-dav-pass-123"} {
+					if bytes.Contains(b, []byte(secret)) {
+						t.Fatalf("%q in plain text in %s", secret, filepath.Base(p))
+					}
+				}
+			}
+			// 运行日志里也没有
+			entries, _ := os.ReadDir(f.logDir)
+			for _, e := range entries {
+				b, _ := os.ReadFile(filepath.Join(f.logDir, e.Name()))
+				if bytes.Contains(b, []byte(pw)) {
+					t.Fatalf("password in run log %s", e.Name())
+				}
+			}
+		})
+	}
+}
+
+// stockRestic 不经过 EasyBackup，按恢复凭据里的写法直接调用 restic 列出快照。
+func stockRestic(t *testing.T, kit string, st *storage.Storage, path, pw string) {
+	t.Helper()
+	cmd := exec.Command(bin("restic"), "--no-cache", "snapshots")
+	env := []string{"RESTIC_PASSWORD=" + pw, "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "PATH=" + filepath.Dir(bin("rclone")) + string(os.PathListSeparator) + os.Getenv("PATH")}
+	url := storage.RepoURL(st, path)
+	if !strings.Contains(kit, url) {
+		t.Fatalf("kit does not contain the repository url %q", url)
+	}
+	env = append(env, "RESTIC_REPOSITORY="+url)
+	if st.Type == storage.TypeS3 {
+		env = append(env, "AWS_ACCESS_KEY_ID="+st.Config.AccessKey, "AWS_SECRET_ACCESS_KEY="+st.Secret.SecretKey)
+		cmd.Args = append(cmd.Args[:1], "-o", "s3.bucket-lookup="+st.Config.BucketLookup, "--no-cache", "snapshots")
+	} else {
+		// 取恢复凭据里缩进的那一段配置，原样保存成 rclone.conf
+		var conf []string
+		for _, line := range strings.Split(kit, "\n") {
+			if strings.HasPrefix(line, "    ") {
+				conf = append(conf, strings.TrimPrefix(line, "    "))
+			}
+		}
+		file := filepath.Join(t.TempDir(), "rclone.conf")
+		if err := os.WriteFile(file, []byte(strings.Join(conf, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "RCLONE_CONFIG="+file)
+	}
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("stock restic: %v\n%s", err, out)
+	}
+}

@@ -226,6 +226,10 @@ func TestOtherCommands(t *testing.T) {
 	if id, err := r.Init(ctx); err != nil || len(id) != 64 {
 		t.Fatalf("init %q %v", id, err)
 	}
+	r, _ = fakeRepo(t, "cat-config")
+	if c, err := r.Config(ctx); err != nil || c.Version != 2 || len(c.ID) != 64 {
+		t.Fatalf("config %+v %v", c, err)
+	}
 	r, argsFile := fakeRepo(t, "tag-add")
 	newID, err := r.Tag(ctx, "2ff3ffac", TagKeep, true)
 	if err != nil || !strings.HasPrefix(newID, "fdd5494b") {
