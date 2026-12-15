@@ -50,7 +50,7 @@ const channelNames = ref<Record<string, string>>({})
 const notifySummary = computed(() => {
   const n = plan.value?.notify
   const chans = (n?.channels ?? []).map((c) => channelNames.value[c]).filter(Boolean)
-  if (!n || chans.length === 0 || n.events.length === 0) return t('plans.notifyNone')
+  if (!n?.events || chans.length === 0 || n.events.length === 0) return t('plans.notifyNone')
   return t('plans.notifySummary', {
     channels: chans.join('、'),
     events: n.events.map((e) => t(`planDialog.events.${e}`)).join('、'),

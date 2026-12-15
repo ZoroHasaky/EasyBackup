@@ -30,7 +30,7 @@ import { defaultSchedule, parseCron, toCron, type Schedule, type ScheduleKind } 
 type Plan = components['schemas']['Plan']
 type Repository = components['schemas']['Repository']
 type Channel = components['schemas']['NotifyChannel']
-type NotifyEvent = components['schemas']['NotifyRule']['events'][number]
+type NotifyEvent = NonNullable<components['schemas']['NotifyRule']['events']>[number]
 
 // 新建和编辑备份任务（docs/04 §2.5）：
 //   1. 源目录：名称；/sources 下的目录树，可以多选；排除规则；三个选项开关
@@ -95,7 +95,7 @@ watch(
           }
         : { last: 7, hourly: 0, daily: 7, weekly: 4, monthly: 6, yearly: 0 },
       channels: p ? [...p.notify.channels] : [],
-      events: p ? [...p.notify.events] : ['warning', 'failed'],
+      events: p ? [...(p.notify.events ?? ['warning', 'failed'])] : ['warning', 'failed'],
     })
     void preview()
     void loadChannels()
