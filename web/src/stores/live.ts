@@ -15,6 +15,11 @@ export const useLiveStore = defineStore('live', () => {
 
   function connect() {
     if (stream || typeof EventSource === 'undefined') return
+    watchVisibility()
+    open()
+  }
+
+  function open() {
     stream = new EventStream({
       onOpen: () => {
         connected.value = true
@@ -31,6 +36,35 @@ export const useLiveStore = defineStore('live', () => {
     stream = undefined
     connected.value = false
     everOpened = false
+    removeEventListener?.()
+    removeEventListener = undefined
+  }
+
+  // 浏览器对同一个地址最多同时开 6 个 HTTP/1.1 连接。每个推送连接一直占着一个：开了几个标签页，
+  // 或者离开的页面留在往返缓存里时，普通的接口请求会排队等很久。页面不可见或离开时断开推送，
+  // 回来时重新连接，并通知页面重新拉取（错过的事件不补发）。
+  let removeEventListener: (() => void) | undefined
+  function watchVisibility() {
+    if (removeEventListener || typeof document === 'undefined') return
+    const pause = () => {
+      if (!stream) return
+      stream.close()
+      stream = undefined
+      connected.value = false
+    }
+    const resume = () => {
+      if (stream || document.visibilityState !== 'visible') return
+      open()
+    }
+    const onVisibility = () => (document.visibilityState === 'hidden' ? pause() : resume())
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', pause)
+    window.addEventListener('pageshow', resume)
+    removeEventListener = () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', pause)
+      window.removeEventListener('pageshow', resume)
+    }
   }
 
   /** 订阅事件，返回退订函数。页面在 onBeforeUnmount 里退订。 */

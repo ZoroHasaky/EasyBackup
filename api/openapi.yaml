@@ -26,6 +26,10 @@ tags:
     description: 存储（docs/03 §2）
   - name: repositories
     description: 仓库（docs/03 §3）
+  - name: plans
+    description: 备份任务（docs/03 §4）
+  - name: snapshots
+    description: 快照（docs/03 §4.3、§4.4）
   - name: runs
     description: 运行记录（docs/03 §11）
   - name: events
@@ -603,8 +607,305 @@ paths:
                 type: string
         default:
           $ref: "#/components/responses/Error"
+  /fs:
+    get:
+      tags: [system]
+      operationId: listDirectory
+      summary: 浏览源目录或恢复目录下的子目录
+      description: |
+        只列出目录。path 是相对于根目录的路径，空表示根目录本身。路径先规范化，再确认它在根目录内；
+        指向根目录之外的符号链接不列出，也不能进入（docs/03 §12）。
+      parameters:
+        - name: root
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [sources, restore]
+        - name: path
+          in: query
+          schema:
+            type: string
+            maxLength: 1024
+            default: ""
+      responses:
+        "200":
+          description: 子目录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirListing"
+        default:
+          $ref: "#/components/responses/Error"
+  /schedule/preview:
+    get:
+      tags: [plans]
+      operationId: previewSchedule
+      summary: cron 表达式接下来几次运行的时刻
+      description: 5 段 cron 表达式，按容器的时区（TZ）计算。表达式不对时返回 400，field 是 cron。
+      parameters:
+        - name: cron
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 128
+        - name: count
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10
+            default: 3
+      responses:
+        "200":
+          description: 接下来的运行时刻
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchedulePreview"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans:
+    get:
+      tags: [plans]
+      operationId: listPlans
+      summary: 备份任务列表
+      responses:
+        "200":
+          description: 全部任务，按名称排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [plans]
+      operationId: createPlan
+      summary: 新建备份任务
+      description: 名称重复 409 plan_name_taken。字段不对时 400，details.field 是出错的字段。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlanInput"
+      responses:
+        "201":
+          description: 新建的任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [plans]
+      operationId: getPlan
+      summary: 任务详情
+      responses:
+        "200":
+          description: 任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [plans]
+      operationId: updatePlan
+      summary: 修改任务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlanInput"
+      responses:
+        "200":
+          description: 修改后的任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [plans]
+      operationId: deletePlan
+      summary: 删除任务
+      description: 仓库里已有的快照不删除，在仓库详情里照常显示。任务正在运行时返回 409 plan_running。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/enabled:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [plans]
+      operationId: setPlanEnabled
+      summary: 启用或停用任务
+      description: 停用后计划不再触发，仍然可以手动运行。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: 修改后的任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/run:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [plans]
+      operationId: runPlan
+      summary: 立即运行
+      description: |
+        每个目标放进队列一条运行记录，用同一个 groupId 关联（docs/03 §4.2）。这个任务已经在排队或运行时
+        返回 409 plan_running。
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanRunStarted"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [plans]
+      operationId: cancelPlan
+      summary: 取消任务正在进行的这次运行
+      description: 这次运行里排队中的目标直接记为已取消，运行中的通知 restic 停止。没有在排队或运行时返回 409 conflict。
+      responses:
+        "202":
+          description: 已请求取消
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/snapshots:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [snapshots]
+      operationId: listPlanSnapshots
+      summary: 任务的快照（各目标的都在，用 repositoryId 区分）
+      description: 来自快照缓存（docs/03 §4.4），按时间倒序。
+      responses:
+        "200":
+          description: 快照
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [snapshots]
+      operationId: listRepositorySnapshots
+      summary: 仓库里的全部快照
+      description: 来自快照缓存，包括不属于任何任务的。刷新用 POST /repositories/{id}/refresh。
+      responses:
+        "200":
+          description: 快照
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots/{sid}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/SnapshotId"
+    delete:
+      tags: [snapshots]
+      operationId: deleteSnapshot
+      summary: 删除快照
+      description: |
+        restic forget，只删除快照记录，空间由清理回收（docs/03 §4.3）。同步执行；仓库正在运行别的操作时
+        返回 409 repository_busy。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots/{sid}/pin:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/SnapshotId"
+    post:
+      tags: [snapshots]
+      operationId: pinSnapshot
+      summary: 锁定快照，不被保留策略清理
+      description: 加上 eb-keep 标签。restic 改标签时会生成新的快照记录，返回的是新的快照（ID 不同）。仓库忙时 409 repository_busy。
+      responses:
+        "200":
+          description: 锁定后的快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots/{sid}/unpin:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/SnapshotId"
+    post:
+      tags: [snapshots]
+      operationId: unpinSnapshot
+      summary: 取消锁定
+      description: 去掉 eb-keep 标签，返回新的快照。仓库忙时 409 repository_busy。
+      responses:
+        "200":
+          description: 取消锁定后的快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
 components:
   parameters:
+    SnapshotId:
+      name: sid
+      in: path
+      required: true
+      description: restic 的快照 ID（完整的 64 位十六进制）
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
     Id:
       name: id
       in: path
@@ -1079,6 +1380,265 @@ components:
           type: integer
           minimum: 0
           maximum: 100
+    DirListing:
+      type: object
+      required: [root, path, entries]
+      properties:
+        root:
+          type: string
+          description: 根目录在容器里的绝对路径，例如 /sources
+        path:
+          type: string
+          description: 规范化后的相对路径，根目录本身是空串
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/DirEntry"
+    DirEntry:
+      type: object
+      required: [name, path, readOnly, hasChildren]
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+          description: 相对于根目录的路径，用 / 分隔
+        readOnly:
+          type: boolean
+          description: 所在的文件系统是否只读挂载
+        hasChildren:
+          type: boolean
+          description: 下面还有没有子目录
+    SchedulePreview:
+      type: object
+      required: [timezone, next]
+      properties:
+        timezone:
+          type: string
+        next:
+          type: array
+          items:
+            type: string
+            format: date-time
+    PlanOptions:
+      type: object
+      description: 备份选项（docs/03 §4.1）
+      properties:
+        excludeCaches:
+          type: boolean
+          description: --exclude-caches
+        oneFileSystem:
+          type: boolean
+          description: --one-file-system
+        ignoreInode:
+          type: boolean
+          description: --ignore-inode
+    Retention:
+      type: object
+      description: 保留策略（docs/03 §4.3）。0 或不填表示这一项不保留；全部为 0 表示不清理
+      properties:
+        last:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        hourly:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        daily:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        weekly:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        monthly:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        yearly:
+          type: integer
+          minimum: 0
+          maximum: 10000
+    PlanTarget:
+      type: object
+      required: [repositoryId, repositoryName]
+      properties:
+        repositoryId:
+          type: string
+          format: uuid
+        repositoryName:
+          type: string
+    GroupStatus:
+      type: string
+      enum: [queued, running, success, warning, partial, failed, cancelled, interrupted]
+      description: |
+        一次任务运行的整体结果（docs/03 §4.2）：有运行中的是 running，其次是 queued；全部成功是 success，
+        成功但有警告是 warning；有成功也有失败是 partial；全部失败是 failed（全部已取消或全部已中断时是这两种）。
+    PlanLastRun:
+      type: object
+      required: [groupId, status, queuedAt]
+      properties:
+        groupId:
+          type: string
+        status:
+          $ref: "#/components/schemas/GroupStatus"
+        queuedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+    Plan:
+      type: object
+      required: [id, name, enabled, sources, excludes, options, cron, retention, targets, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        enabled:
+          type: boolean
+        sources:
+          type: array
+          description: 源目录，相对于 /sources 的路径
+          items:
+            type: string
+        excludes:
+          type: array
+          items:
+            type: string
+        options:
+          $ref: "#/components/schemas/PlanOptions"
+        cron:
+          type: string
+          description: 5 段 cron 表达式；为空表示只手动运行
+        retention:
+          $ref: "#/components/schemas/Retention"
+        targets:
+          type: array
+          description: 目标仓库，按执行的先后顺序
+          items:
+            $ref: "#/components/schemas/PlanTarget"
+        nextRunAt:
+          type: string
+          format: date-time
+          description: 下一次按计划运行的时刻；停用或没有计划时没有
+        lastRun:
+          $ref: "#/components/schemas/PlanLastRun"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    PlanInput:
+      type: object
+      required: [name, sources, targets]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        enabled:
+          type: boolean
+          default: true
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 1024
+        excludes:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+            maxLength: 1024
+        options:
+          $ref: "#/components/schemas/PlanOptions"
+        cron:
+          type: string
+          maxLength: 128
+        retention:
+          $ref: "#/components/schemas/Retention"
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+    PlanRunStarted:
+      type: object
+      required: [groupId, runs]
+      properties:
+        groupId:
+          type: string
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/Run"
+    SnapshotSummary:
+      type: object
+      description: 生成这个快照的 backup 的汇总
+      required: [filesNew, filesChanged, filesUnmodified, dataAdded, totalFilesProcessed, totalBytesProcessed]
+      properties:
+        filesNew:
+          type: integer
+          format: int64
+        filesChanged:
+          type: integer
+          format: int64
+        filesUnmodified:
+          type: integer
+          format: int64
+        dataAdded:
+          type: integer
+          format: int64
+          description: 新增的数据量（压缩前）
+        dataAddedPacked:
+          type: integer
+          format: int64
+        totalFilesProcessed:
+          type: integer
+          format: int64
+        totalBytesProcessed:
+          type: integer
+          format: int64
+    Snapshot:
+      type: object
+      required: [id, shortId, repositoryId, time, hostname, paths, tags, pinned]
+      properties:
+        id:
+          type: string
+        shortId:
+          type: string
+        repositoryId:
+          type: string
+          format: uuid
+        time:
+          type: string
+          format: date-time
+        hostname:
+          type: string
+        paths:
+          type: array
+          items:
+            type: string
+        tags:
+          type: array
+          items:
+            type: string
+        planId:
+          type: string
+          description: 由 eb-plan-<任务 ID> 标签得出；其他工具生成的快照没有
+        pinned:
+          type: boolean
+        summary:
+          $ref: "#/components/schemas/SnapshotSummary"
     User:
       type: object
       required: [id, username]

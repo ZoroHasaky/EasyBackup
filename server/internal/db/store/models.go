@@ -8,6 +8,26 @@ import (
 	"database/sql"
 )
 
+type Plan struct {
+	ID            string
+	Name          string
+	Enabled       int64
+	SourcesJson   string
+	ExcludesJson  string
+	OptionsJson   string
+	Cron          string
+	RetentionJson string
+	NotifyJson    string
+	CreatedAt     int64
+	UpdatedAt     int64
+}
+
+type PlanTarget struct {
+	PlanID       string
+	RepositoryID string
+	Position     int64
+}
+
 type Repository struct {
 	ID               string
 	Name             string
@@ -61,6 +81,19 @@ type Setting struct {
 	Key       string
 	Value     string
 	UpdatedAt int64
+}
+
+type Snapshot struct {
+	RepositoryID string
+	SnapshotID   string
+	ShortID      string
+	Time         int64
+	Hostname     string
+	PathsJson    string
+	TagsJson     string
+	PlanID       string
+	Pinned       int64
+	SummaryJson  string
 }
 
 type Storage struct {

@@ -6,6 +6,7 @@ import InstancePill from '@/components/InstancePill.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import type { IconName } from '@/icons/material'
 import { useLiveStore } from '@/stores/live'
+import { useProgressStore } from '@/stores/progress'
 import { useSessionStore } from '@/stores/session'
 import { THEME_MODES, useTheme } from '@/theme/mode'
 import { LOGO_URL } from '@/utils/assets'
@@ -70,7 +71,11 @@ function cycleTheme() {
 
 // 实时推送：运行状态、进度、仓库统计
 const live = useLiveStore()
-onMounted(() => live.connect())
+const progress = useProgressStore()
+onMounted(() => {
+  progress.start()
+  live.connect()
+})
 onBeforeUnmount(() => live.disconnect())
 </script>
 

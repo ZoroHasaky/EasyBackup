@@ -27,8 +27,10 @@ import (
 	"easybackup/internal/events"
 	"easybackup/internal/httpapi"
 	"easybackup/internal/logging"
+	"easybackup/internal/plan"
 	"easybackup/internal/repository"
 	"easybackup/internal/restic"
+	"easybackup/internal/scheduler"
 	"easybackup/internal/secrets"
 	"easybackup/internal/storage"
 	"easybackup/internal/version"
@@ -131,24 +133,42 @@ func serve() error {
 	storages := storage.NewService(database, box, sec, engines, runner, log)
 
 	broker := events.New()
-	eng := engine.New(database, broker, sec, log, engine.Options{Workers: 1, LogDir: filepath.Join(cfg.DataDir, "logs", "runs")})
+	// 全局并发上限在系统设置里改（docs/03 §5.2），默认 1
+	workers := 1
+	_ = database.GetSetting(ctx, engine.SettingConcurrency, &workers)
+	eng := engine.New(database, broker, sec, log, engine.Options{Workers: workers, LogDir: filepath.Join(cfg.DataDir, "logs", "runs")})
 	if err := eng.Start(ctx); err != nil {
 		return err
 	}
 	// 停止时 ctx 结束，运行中的操作收到取消信号（restic 收到中断信号后释放仓库锁，docs/03 §1.4）
 	defer eng.Wait()
 
-	repos := repository.NewService(database, box, sec, storages, eng, broker, log)
-	repos.InstanceName = func(ctx context.Context) string {
+	instanceName := func(ctx context.Context) string {
 		name := auth.DefaultInstanceName
 		_ = database.GetSetting(ctx, auth.SettingInstanceName, &name)
 		return name
 	}
+	repos := repository.NewService(database, box, sec, storages, eng, broker, log)
+	repos.InstanceName = instanceName
 	repos.ResticVersion, repos.RcloneVersion = engineVersion(ctx, cfg.Restic, "version"), engineVersion(ctx, cfg.Rclone, "version")
 	log.Info("engines", "restic", repos.ResticVersion, "rclone", repos.RcloneVersion)
 
+	// 计划按容器的 TZ 触发（docs/03 §5.1）。界面上的预览和下次运行时刻用同一个时区（httpapi 里同样解析 TZ）
+	loc, err := time.LoadLocation(os.Getenv("TZ"))
+	if err != nil || os.Getenv("TZ") == "" {
+		loc = time.UTC
+	}
+	sched := scheduler.New(loc, log)
+	plans := plan.NewService(database, repos, eng, sched, broker, log, cfg.SourceRoot)
+	plans.InstanceName = instanceName
+	if err := plans.LoadSchedules(ctx); err != nil {
+		return err
+	}
+	sched.Start()
+	defer sched.Stop()
+
 	server := httpapi.NewServer(httpapi.Deps{
-		DB: database, Auth: authSvc, Storages: storages, Repos: repos, Engine: eng, Events: broker, Log: log,
+		DB: database, Auth: authSvc, Storages: storages, Repos: repos, Plans: plans, Engine: eng, Events: broker, Log: log,
 		SourceRoot: cfg.SourceRoot, RestoreRoot: cfg.RestoreRoot, Timezone: os.Getenv("TZ"),
 	})
 	srv := &http.Server{

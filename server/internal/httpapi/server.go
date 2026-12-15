@@ -16,6 +16,7 @@ import (
 	"easybackup/internal/engine"
 	"easybackup/internal/events"
 	"easybackup/internal/httpx"
+	"easybackup/internal/plan"
 	"easybackup/internal/repository"
 	"easybackup/internal/storage"
 	"easybackup/internal/sysinfo"
@@ -37,6 +38,7 @@ type Deps struct {
 	Auth     *auth.Service
 	Storages *storage.Service
 	Repos    *repository.Service
+	Plans    *plan.Service
 	Engine   *engine.Engine
 	Events   *events.Broker
 	Log      *slog.Logger
@@ -53,12 +55,15 @@ type Server struct {
 	auth        *auth.Service
 	storages    *storage.Service
 	repos       *repository.Service
+	plans       *plan.Service
 	engine      *engine.Engine
 	broker      *events.Broker
 	log         *slog.Logger
 	sourceRoot  string
 	restoreRoot string
 	timezone    string
+	// loc 是 timezone 对应的时区，cron 的预览按它计算，与调度器一致（docs/03 §5.1）
+	loc *time.Location
 }
 
 func NewServer(d Deps) *Server {
@@ -66,7 +71,12 @@ func NewServer(d Deps) *Server {
 	if tz == "" || tz == "Local" {
 		tz = "UTC"
 	}
-	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, repos: d.Repos, engine: d.Engine, broker: d.Events, log: d.Log, sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc, tz = time.UTC, "UTC"
+	}
+	return &Server{db: d.DB, auth: d.Auth, storages: d.Storages, repos: d.Repos, plans: d.Plans, engine: d.Engine, broker: d.Events, log: d.Log,
+		sourceRoot: d.SourceRoot, restoreRoot: d.RestoreRoot, timezone: tz, loc: loc}
 }
 
 func (s *Server) GetSystemInfo(ctx context.Context, _ GetSystemInfoRequestObject) (GetSystemInfoResponseObject, error) {

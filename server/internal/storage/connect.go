@@ -105,6 +105,11 @@ func Connect(ctx context.Context, e Engines, runner *restic.Runner, s *Storage, 
 	if err != nil {
 		return nil, err
 	}
+	// restic 在 TMPDIR 里组装数据包，目录不存在时 backup 在保存时失败
+	if err := os.MkdirAll(filepath.Join(e.CacheDir, "tmp"), 0o700); err != nil {
+		removeAll(home)
+		return nil, err
+	}
 	sess := &Session{URL: RepoURL(s, repoPath), storage: s, home: home}
 	env := restic.Env{
 		Repository: sess.URL,

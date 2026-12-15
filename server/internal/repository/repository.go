@@ -413,12 +413,18 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (*Re
 	return s.Get(ctx, id)
 }
 
-// Delete 只删除 EasyBackup 里的记录和本地缓存，不动远端的数据（docs/03 §3.5）。
-// 还被任务引用时不能删除（任务在 M2 加入，这里先预留检查）。
+// Delete 只删除 EasyBackup 里的记录和本地缓存，不动远端的数据（docs/03 §3.5）。还被任务引用时不能删除。
 func (s *Service) Delete(ctx context.Context, id string) error {
 	r, err := s.Get(ctx, id)
 	if err != nil {
 		return err
+	}
+	plans, err := s.db.Queries().CountPlansOfRepository(ctx, id)
+	if err != nil {
+		return err
+	}
+	if plans > 0 {
+		return ErrInUse.WithDetails(map[string]any{"plans": plans})
 	}
 	n, err := s.db.Queries().DeleteRepository(ctx, id)
 	if err != nil {
@@ -438,7 +444,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// refreshStats 读一次仓库统计（restic stats --mode raw-data），保存并推送 repository.updated。
+// refreshStats 读一次快照列表和仓库统计（restic stats --mode raw-data），保存并推送 repository.updated。
 func (s *Service) refreshStats(ctx context.Context, r *Repo) {
 	st, err := s.storages.Get(ctx, r.StorageID)
 	if err != nil {
@@ -451,6 +457,14 @@ func (s *Service) refreshStats(ctx context.Context, r *Repo) {
 		return
 	}
 	defer s.closeSession(ctx, st, sess)
+	if err := s.RefreshSnapshots(ctx, &Conn{Repo: r, Storage: st, Session: sess, svc: s, ctx: ctx}); err != nil {
+		s.log.Warn("repository snapshots", "repository", r.Name, "err", err)
+	}
+	s.SaveStats(ctx, r, sess)
+}
+
+// SaveStats 读一次仓库统计，保存并推送 repository.updated。失败只记日志。
+func (s *Service) SaveStats(ctx context.Context, r *Repo, sess *storage.Session) {
 	stats, err := sess.Repo.Stats(ctx)
 	if err != nil {
 		s.log.Warn("repository stats", "repository", r.Name, "err", err)
@@ -537,12 +551,8 @@ func (s *Service) StartSelftest(ctx context.Context, id, trigger string) (string
 	if err != nil {
 		return "", err
 	}
-	locks := []string{"repo:" + r.ID}
-	if st.HasOAuthToken() {
-		locks = append(locks, "storage:"+st.ID)
-	}
 	return s.engine.Enqueue(ctx, engine.Job{
-		Kind: engine.KindSelftest, Trigger: trigger, RepositoryID: r.ID, Locks: locks,
+		Kind: engine.KindSelftest, Trigger: trigger, RepositoryID: r.ID, Locks: Locks(r, st),
 		Op: func(ctx context.Context, run *engine.Run) engine.Result { return s.selftest(ctx, run, r.ID) },
 	})
 }

@@ -1,8 +1,9 @@
 // Package engine 执行耗时的操作（备份、恢复、清理、校验、自检）：运行记录、队列和工作协程、
 // 仓库锁、每次运行的日志文件、进度和状态的实时推送（docs/03 §5、§11）。
 //
-// M1 先做最小的实现：全局一个队列，固定数量的工作协程，同一个仓库同一时间只运行一个操作，
-// 带 OAuth 令牌的存储同一时间只运行一个操作。调度器、任务不重叠和恢复插队在 M2-2 补上。
+// 全局一个队列，固定数量的工作协程（全局并发上限）。每个操作带一组锁：同一个仓库同一时间只运行一个操作，
+// 带 OAuth 令牌的存储同一时间只运行一个操作，一个任务的各个目标依次执行。Unique 相同的操作不重叠：
+// 一个任务已经在排队或运行时，再次触发直接拒绝。恢复排到队列最前面（docs/03 §5.2）。
 package engine
 
 import (
@@ -50,7 +51,10 @@ const (
 // ErrRunNotFound 表示运行记录不存在。
 var ErrRunNotFound = apierr.NotFound("run not found")
 
-// Result 是一个操作的结果。Status 为空时按 Err 判断：nil 是成功，context.Canceled 是已取消，其余是失败。
+// ErrDuplicate 表示 Unique 相同的操作已经在排队或运行（docs/03 §5.2：任务不重叠）。
+var ErrDuplicate = errors.New("an operation with the same key is already queued or running")
+
+// Result 是一个操作的结果。Status 为空时按 Err 判断：nil 是成功，ctx 已结束时是已取消（服务停止时是已中断），其余是失败。
 type Result struct {
 	Status     string
 	SnapshotID string
@@ -70,7 +74,11 @@ type Job struct {
 	GroupID      string
 	// Locks 是这个操作要持有的锁，例如 "repo:<id>"、"storage:<id>"。全部能拿到时才开始运行
 	Locks []string
-	Op    Op
+	// Unique 不为空时，同一个 Unique 同一时间只能有一批操作在排队或运行，例如 "plan:<id>"
+	Unique string
+	// Priority 为 true 时排到队列最前面（恢复，docs/03 §5.2）
+	Priority bool
+	Op       Op
 }
 
 // Run 是正在执行的操作，交给 Op 用来写日志和报告进度。
@@ -96,6 +104,7 @@ func (r *Run) Logf(format string, args ...any) {
 // Progress 推送进度，每秒最多一次（docs/03 §12）。data 会和运行 ID 一起编码。
 func (r *Run) Progress(data map[string]any) {
 	data["id"] = r.ID
+	data["kind"] = r.Kind
 	r.engine.events.Progress(r.ID, data, false)
 }
 
@@ -108,14 +117,18 @@ type Engine struct {
 	logDir  string
 	now     func() time.Time
 
-	mu      sync.Mutex
-	queue   []*queued
-	locks   map[string]bool
-	cancels map[string]context.CancelFunc
-	wake    chan struct{}
-	workers int
-	wg      sync.WaitGroup
-	ctx     context.Context
+	// enqueueMu 让“检查 Unique、写运行记录、放进队列”成为一步，两次同时触发不会都通过检查
+	enqueueMu sync.Mutex
+	mu        sync.Mutex
+	queue     []*queued
+	running   map[string]*queued
+	locks     map[string]bool
+	cancels   map[string]context.CancelFunc
+	wake      chan struct{}
+	// limit 是全局并发上限，可以在运行中修改（系统设置）；工作协程固定 MaxWorkers 个，运行中的数量不超过 limit
+	limit int
+	wg    sync.WaitGroup
+	ctx   context.Context
 }
 
 type queued struct {
@@ -125,19 +138,23 @@ type queued struct {
 
 // Options 是引擎的设置。
 type Options struct {
-	// Workers 是全局并发上限，默认 1（docs/03 §5.2）
+	// Workers 是全局并发上限，默认 1，最大 MaxWorkers（docs/03 §5.2）
 	Workers int
 	// LogDir 是运行日志的目录（data/logs/runs）
 	LogDir string
 }
 
+// SettingConcurrency 是 settings 表里全局并发上限的键（docs/03 §11）。
+const SettingConcurrency = "run.concurrency"
+
+// MaxWorkers 是全局并发上限的最大值。
+const MaxWorkers = 8
+
 func New(d *db.DB, ev *events.Broker, sec *logging.Secrets, log *slog.Logger, o Options) *Engine {
-	if o.Workers < 1 {
-		o.Workers = 1
-	}
+	o.Workers = clampWorkers(o.Workers)
 	return &Engine{
 		db: d, events: ev, secrets: sec, log: log, logDir: o.LogDir, now: time.Now,
-		locks: map[string]bool{}, cancels: map[string]context.CancelFunc{}, wake: make(chan struct{}, 1), workers: o.Workers,
+		locks: map[string]bool{}, running: map[string]*queued{}, cancels: map[string]context.CancelFunc{}, wake: make(chan struct{}, 1), limit: o.Workers,
 	}
 }
 
@@ -156,7 +173,7 @@ func (e *Engine) Start(ctx context.Context) error {
 		e.log.Warn("runs left over from the previous start marked as interrupted", "count", n)
 	}
 	e.ctx = ctx
-	for i := 0; i < e.workers; i++ {
+	for range MaxWorkers {
 		e.wg.Add(1)
 		go e.worker()
 	}
@@ -179,20 +196,94 @@ func (e *Engine) Wait() {
 
 // Enqueue 新建一条“排队中”的运行记录并放进队列，立即返回运行 ID（docs/03 §12：耗时操作只负责放进队列）。
 func (e *Engine) Enqueue(ctx context.Context, j Job) (string, error) {
-	id := uuid.NewString()
-	err := e.db.Queries().CreateRun(ctx, store.CreateRunParams{
-		ID: id, Kind: j.Kind, Trigger: j.Trigger, PlanID: nullStr(j.PlanID), RepositoryID: nullStr(j.RepositoryID),
-		GroupID: nullStr(j.GroupID), QueuedAt: e.now().UnixMilli(), LogFile: id + ".log",
-	})
+	ids, err := e.EnqueueAll(ctx, []Job{j})
 	if err != nil {
 		return "", err
 	}
+	return ids[0], nil
+}
+
+// EnqueueAll 把一批操作按顺序放进队列（一次任务运行的各个目标）。批里任一操作的 Unique
+// 已经有操作在排队或运行时，整批都不放，返回 ErrDuplicate。
+func (e *Engine) EnqueueAll(ctx context.Context, jobs []Job) ([]string, error) {
+	e.enqueueMu.Lock()
+	defer e.enqueueMu.Unlock()
+	for _, j := range jobs {
+		if j.Unique != "" && e.Active(j.Unique) {
+			return nil, ErrDuplicate
+		}
+	}
+	ids := make([]string, len(jobs))
+	now := e.now().UnixMilli()
+	for i, j := range jobs {
+		id := uuid.NewString()
+		err := e.db.Queries().CreateRun(ctx, store.CreateRunParams{
+			ID: id, Kind: j.Kind, Trigger: j.Trigger, PlanID: nullStr(j.PlanID), RepositoryID: nullStr(j.RepositoryID),
+			GroupID: nullStr(j.GroupID), QueuedAt: now + int64(i), LogFile: id + ".log",
+		})
+		if err != nil {
+			return nil, err
+		}
+		ids[i] = id
+	}
 	e.mu.Lock()
-	e.queue = append(e.queue, &queued{id: id, job: j})
+	var front []*queued
+	for i, j := range jobs {
+		q := &queued{id: ids[i], job: j}
+		if j.Priority {
+			front = append(front, q)
+		} else {
+			e.queue = append(e.queue, q)
+		}
+	}
+	if len(front) > 0 {
+		e.queue = append(front, e.queue...)
+	}
 	e.mu.Unlock()
-	e.publish(ctx, id)
+	for _, id := range ids {
+		e.publish(ctx, id)
+	}
 	e.signal()
-	return id, nil
+	return ids, nil
+}
+
+// Active 返回 Unique 为 key 的操作是否在排队或运行。
+func (e *Engine) Active(key string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, q := range e.queue {
+		if q.job.Unique == key {
+			return true
+		}
+	}
+	for _, q := range e.running {
+		if q.job.Unique == key {
+			return true
+		}
+	}
+	return false
+}
+
+// TryLock 不经过队列直接拿锁，给几秒就完成的同步操作用（锁定、删除快照）。拿不到时返回 false。
+func (e *Engine) TryLock(locks ...string) (release func(), ok bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, l := range locks {
+		if e.locks[l] {
+			return nil, false
+		}
+	}
+	for _, l := range locks {
+		e.locks[l] = true
+	}
+	return func() {
+		e.mu.Lock()
+		for _, l := range locks {
+			delete(e.locks, l)
+		}
+		e.mu.Unlock()
+		e.signal()
+	}, true
 }
 
 // Cancel 取消一个运行：排队中的直接记为已取消，运行中的通知操作停止（restic 收到中断信号，docs/03 §1.4）。
@@ -224,11 +315,43 @@ func (e *Engine) signal() {
 	}
 }
 
-// next 取出队列里第一个锁都拿得到的操作（先进先出），并拿上它的锁。没有时返回 nil。
+func clampWorkers(n int) int {
+	return max(1, min(n, MaxWorkers))
+}
+
+// SetConcurrency 修改全局并发上限。调低时已经在运行的操作不受影响，运行中的数量降下来之后才开始新的。
+func (e *Engine) SetConcurrency(n int) {
+	e.mu.Lock()
+	e.limit = clampWorkers(n)
+	e.mu.Unlock()
+	e.signal()
+}
+
+// Concurrency 返回全局并发上限。
+func (e *Engine) Concurrency() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.limit
+}
+
+// next 取出队列里第一个锁都拿得到的操作（先进先出），并拿上它的锁。没有，或已经到了并发上限时返回 nil。
 func (e *Engine) next() *queued {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if len(e.running) >= e.limit {
+		return nil
+	}
+	// 同一个 Unique 的操作依次执行：前面的还在运行或还没开始时，后面的不能开始（任务的各个目标依次执行）
+	waiting := map[string]bool{}
+	for _, q := range e.running {
+		if q.job.Unique != "" {
+			waiting[q.job.Unique] = true
+		}
+	}
 	for i, q := range e.queue {
+		if q.job.Unique != "" && waiting[q.job.Unique] {
+			continue
+		}
 		free := true
 		for _, l := range q.job.Locks {
 			if e.locks[l] {
@@ -237,12 +360,16 @@ func (e *Engine) next() *queued {
 			}
 		}
 		if !free {
+			if q.job.Unique != "" {
+				waiting[q.job.Unique] = true
+			}
 			continue
 		}
 		for _, l := range q.job.Locks {
 			e.locks[l] = true
 		}
 		e.queue = append(e.queue[:i], e.queue[i+1:]...)
+		e.running[q.id] = q
 		return q
 	}
 	return nil
@@ -256,6 +383,8 @@ func (e *Engine) worker() {
 			return
 		}
 		if q := e.next(); q != nil {
+			// 队列里可能还有能开始的操作，叫醒另一个空闲的工作协程
+			e.signal()
 			e.execute(q)
 			continue
 		}
@@ -274,6 +403,7 @@ func (e *Engine) execute(q *queued) {
 			delete(e.locks, l)
 		}
 		delete(e.cancels, q.id)
+		delete(e.running, q.id)
 		e.mu.Unlock()
 		// 释放的锁可能让别的操作可以开始了，叫醒其他工作协程
 		e.signal()
@@ -302,13 +432,15 @@ func (e *Engine) execute(q *queued) {
 
 	res := e.safeRun(ctx, q.job.Op, run)
 	if res.Status == "" {
+		// restic 被取消时返回的是 restic.ErrCanceled，不是 context.Canceled，按 ctx 是否结束判断
+		canceled := errors.Is(res.Err, context.Canceled) || ctx.Err() != nil
 		switch {
 		case res.Err == nil:
 			res.Status = StatusSuccess
-		case errors.Is(res.Err, context.Canceled) && e.ctx.Err() != nil:
+		case canceled && e.ctx.Err() != nil:
 			// 服务停止造成的中断，不是用户取消（docs/03 §1.3）
 			res.Status = StatusInterrupted
-		case errors.Is(res.Err, context.Canceled):
+		case canceled:
 			res.Status = StatusCancelled
 		default:
 			res.Status = StatusFailed
@@ -412,6 +544,71 @@ func (e *Engine) Get(ctx context.Context, id string) (*Record, error) {
 		return nil, err
 	}
 	return toRecord(r), nil
+}
+
+// Group 返回一次任务运行的各条记录，按入队顺序。
+func (e *Engine) Group(ctx context.Context, groupID string) ([]*Record, error) {
+	rows, err := e.db.Queries().ListGroupRuns(ctx, nullStr(groupID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*Record, len(rows))
+	for i, r := range rows {
+		out[i] = toRecord(r)
+	}
+	return out, nil
+}
+
+// 一次任务运行的整体结果（docs/03 §4.2），比单条记录多一个 partial（部分成功）。
+const GroupPartial = "partial"
+
+// GroupStatus 由各目标的状态得出整体结果：有运行中的是运行中，其次是排队中；全部成功是成功，
+// 成功但有警告是有警告；有成功也有失败是部分成功；没有成功的，全部已取消或全部已中断时是这两种，否则是失败。
+func GroupStatus(runs []*Record) string {
+	if len(runs) == 0 {
+		return ""
+	}
+	n := map[string]int{}
+	for _, r := range runs {
+		n[r.Status]++
+	}
+	switch {
+	case n[StatusRunning] > 0:
+		return StatusRunning
+	case n[StatusQueued] > 0:
+		return StatusQueued
+	case n[StatusSuccess] == len(runs):
+		return StatusSuccess
+	case n[StatusSuccess]+n[StatusWarning] == len(runs):
+		return StatusWarning
+	case n[StatusSuccess]+n[StatusWarning] > 0:
+		return GroupPartial
+	case n[StatusCancelled] == len(runs):
+		return StatusCancelled
+	case n[StatusInterrupted] == len(runs):
+		return StatusInterrupted
+	}
+	return StatusFailed
+}
+
+// CancelGroup 取消一次任务运行里还在排队或运行的各条记录。没有可以取消的时返回 409。
+func (e *Engine) CancelGroup(ctx context.Context, groupID string) error {
+	runs, err := e.Group(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	cancelled := false
+	for _, r := range runs {
+		if r.Status == StatusQueued || r.Status == StatusRunning {
+			if err := e.Cancel(ctx, r.ID); err == nil {
+				cancelled = true
+			}
+		}
+	}
+	if !cancelled {
+		return apierr.Conflict("nothing in this group is queued or running")
+	}
+	return nil
 }
 
 // Filter 筛选运行记录。Before 不为零时只返回更早排队的记录（分页）。

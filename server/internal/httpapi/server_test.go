@@ -23,7 +23,9 @@ import (
 	"easybackup/internal/engine"
 	"easybackup/internal/events"
 	"easybackup/internal/logging"
+	"easybackup/internal/plan"
 	"easybackup/internal/repository"
+	"easybackup/internal/scheduler"
 	"easybackup/internal/restic"
 	"easybackup/internal/secrets"
 	"easybackup/internal/storage"
@@ -77,7 +79,9 @@ func newTestServer(t *testing.T, trusted ...netip.Prefix) *testServer {
 	}
 	t.Cleanup(func() { stopEngine(); eng.Wait() })
 	repos := repository.NewService(d, box, &logging.Secrets{}, st, eng, broker, quiet)
-	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Repos: repos, Engine: eng, Events: broker, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
+	sched := scheduler.New(time.UTC, quiet)
+	plans := plan.NewService(d, repos, eng, sched, broker, quiet, src)
+	s := NewServer(Deps{DB: d, Auth: a, Storages: st, Repos: repos, Plans: plans, Engine: eng, Events: broker, Log: quiet, SourceRoot: src, RestoreRoot: dir, Timezone: "Asia/Shanghai"})
 	return &testServer{s: s, engine: eng, h: NewRouter(s, trusted), code: code}
 }
 
@@ -451,5 +455,46 @@ func TestRepositoriesAPI(t *testing.T) {
 	rec = ts.json(http.MethodPost, "/api/v1/repositories/"+uuid.NewString()+"/recovery-kit", map[string]any{"password": password})
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("kit for unknown repository: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestPlansAPI(t *testing.T) {
+	ts := newTestServer(t)
+	ts.setup(t)
+	// 目录浏览：只列出目录；不能走出根目录
+	rec := ts.do(http.MethodGet, "/api/v1/fs?root=sources", "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"photos"`) {
+		t.Fatalf("fs: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/fs?root=sources&path=../..", "", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("fs escape: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/fs?root=etc", "", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("fs bad root: %d", rec.Code)
+	}
+	// cron 预览按服务端的时区
+	rec = ts.do(http.MethodGet, "/api/v1/schedule/preview?cron=0+2+*+*+*&count=2", "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `T02:00:00+08:00`) || !strings.Contains(rec.Body.String(), `"timezone":"Asia/Shanghai"`) {
+		t.Fatalf("preview: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/schedule/preview?cron=bad", "", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("preview bad: %d", rec.Code)
+	}
+	// 新建任务要有存在的仓库
+	rec = ts.json(http.MethodPost, "/api/v1/plans", map[string]any{"name": "照片", "sources": []string{"photos"}, "targets": []string{"6f1c2a5e-8f0b-4c3d-9e2a-1b7d5c4a3f20"}})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"targets"`) {
+		t.Fatalf("plan without repository: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/plans", "", ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodPost, "/api/v1/plans/6f1c2a5e-8f0b-4c3d-9e2a-1b7d5c4a3f20/run", "application/json", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("run missing: %d", rec.Code)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/repositories/6f1c2a5e-8f0b-4c3d-9e2a-1b7d5c4a3f20/snapshots", "", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("snapshots of a missing repository: %d", rec.Code)
+	}
+	if rec := ts.do(http.MethodPost, "/api/v1/repositories/6f1c2a5e-8f0b-4c3d-9e2a-1b7d5c4a3f20/snapshots/abc/pin", "application/json", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad snapshot id: %d", rec.Code)
 	}
 }

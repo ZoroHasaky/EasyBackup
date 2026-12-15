@@ -27,6 +27,8 @@ export function errorMessage(e: ApiError, t: Translate, te: HasKey): string {
       return t('errors.bad_request')
     case 'storage_in_use':
       return t('errors.storage_in_use', { repositories: Number(details.repositories) || 0 })
+    case 'repository_in_use':
+      return t('errors.repository_in_use', { plans: Number(details.plans) || 0 })
     case 'repository_unreachable':
       return t('errors.repository_unreachable', { message: String(details.message ?? '') })
   }

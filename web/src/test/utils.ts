@@ -76,6 +76,9 @@ export async function mountView(component: Component, path = '/'): Promise<Mount
     routes: [
       { path: '/', component: Dummy },
       ...names.map((name) => ({ path: `/${name}`, name, component: Dummy })),
+      { path: '/plans/:id', name: 'plan', component: Dummy },
+      { path: '/runs/:id', name: 'run', component: Dummy },
+      { path: '/repositories/:id', name: 'repository', component: Dummy },
       { path: '/login', name: 'login', component: Dummy },
       { path: '/setup', name: 'setup', component: Dummy },
     ],

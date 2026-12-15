@@ -16,6 +16,42 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for GroupStatus.
+const (
+	GroupStatusCancelled   GroupStatus = "cancelled"
+	GroupStatusFailed      GroupStatus = "failed"
+	GroupStatusInterrupted GroupStatus = "interrupted"
+	GroupStatusPartial     GroupStatus = "partial"
+	GroupStatusQueued      GroupStatus = "queued"
+	GroupStatusRunning     GroupStatus = "running"
+	GroupStatusSuccess     GroupStatus = "success"
+	GroupStatusWarning     GroupStatus = "warning"
+)
+
+// Valid indicates whether the value is a known member of the GroupStatus enum.
+func (e GroupStatus) Valid() bool {
+	switch e {
+	case GroupStatusCancelled:
+		return true
+	case GroupStatusFailed:
+		return true
+	case GroupStatusInterrupted:
+		return true
+	case GroupStatusPartial:
+		return true
+	case GroupStatusQueued:
+		return true
+	case GroupStatusRunning:
+		return true
+	case GroupStatusSuccess:
+		return true
+	case GroupStatusWarning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RepositoryProbeState.
 const (
 	RepositoryProbeStateEmpty         RepositoryProbeState = "empty"
@@ -60,25 +96,25 @@ func (e RunTrigger) Valid() bool {
 
 // Defines values for RunKind.
 const (
-	Backup   RunKind = "backup"
-	Check    RunKind = "check"
-	Prune    RunKind = "prune"
-	Restore  RunKind = "restore"
-	Selftest RunKind = "selftest"
+	RunKindBackup   RunKind = "backup"
+	RunKindCheck    RunKind = "check"
+	RunKindPrune    RunKind = "prune"
+	RunKindRestore  RunKind = "restore"
+	RunKindSelftest RunKind = "selftest"
 )
 
 // Valid indicates whether the value is a known member of the RunKind enum.
 func (e RunKind) Valid() bool {
 	switch e {
-	case Backup:
+	case RunKindBackup:
 		return true
-	case Check:
+	case RunKindCheck:
 		return true
-	case Prune:
+	case RunKindPrune:
 		return true
-	case Restore:
+	case RunKindRestore:
 		return true
-	case Selftest:
+	case RunKindSelftest:
 		return true
 	default:
 		return false
@@ -87,31 +123,31 @@ func (e RunKind) Valid() bool {
 
 // Defines values for RunStatus.
 const (
-	Cancelled   RunStatus = "cancelled"
-	Failed      RunStatus = "failed"
-	Interrupted RunStatus = "interrupted"
-	Queued      RunStatus = "queued"
-	Running     RunStatus = "running"
-	Success     RunStatus = "success"
-	Warning     RunStatus = "warning"
+	RunStatusCancelled   RunStatus = "cancelled"
+	RunStatusFailed      RunStatus = "failed"
+	RunStatusInterrupted RunStatus = "interrupted"
+	RunStatusQueued      RunStatus = "queued"
+	RunStatusRunning     RunStatus = "running"
+	RunStatusSuccess     RunStatus = "success"
+	RunStatusWarning     RunStatus = "warning"
 )
 
 // Valid indicates whether the value is a known member of the RunStatus enum.
 func (e RunStatus) Valid() bool {
 	switch e {
-	case Cancelled:
+	case RunStatusCancelled:
 		return true
-	case Failed:
+	case RunStatusFailed:
 		return true
-	case Interrupted:
+	case RunStatusInterrupted:
 		return true
-	case Queued:
+	case RunStatusQueued:
 		return true
-	case Running:
+	case RunStatusRunning:
 		return true
-	case Success:
+	case RunStatusSuccess:
 		return true
-	case Warning:
+	case RunStatusWarning:
 		return true
 	default:
 		return false
@@ -232,10 +268,52 @@ func (e WebdavConfigVendor) Valid() bool {
 	}
 }
 
+// Defines values for ListDirectoryParamsRoot.
+const (
+	ListDirectoryParamsRootRestore ListDirectoryParamsRoot = "restore"
+	ListDirectoryParamsRootSources ListDirectoryParamsRoot = "sources"
+)
+
+// Valid indicates whether the value is a known member of the ListDirectoryParamsRoot enum.
+func (e ListDirectoryParamsRoot) Valid() bool {
+	switch e {
+	case ListDirectoryParamsRootRestore:
+		return true
+	case ListDirectoryParamsRootSources:
+		return true
+	default:
+		return false
+	}
+}
+
 // ChangePasswordInput defines model for ChangePasswordInput.
 type ChangePasswordInput struct {
 	CurrentPassword string `json:"currentPassword"`
 	NewPassword     string `json:"newPassword"`
+}
+
+// DirEntry defines model for DirEntry.
+type DirEntry struct {
+	// HasChildren 下面还有没有子目录
+	HasChildren bool   `json:"hasChildren"`
+	Name        string `json:"name"`
+
+	// Path 相对于根目录的路径，用 / 分隔
+	Path string `json:"path"`
+
+	// ReadOnly 所在的文件系统是否只读挂载
+	ReadOnly bool `json:"readOnly"`
+}
+
+// DirListing defines model for DirListing.
+type DirListing struct {
+	Entries []DirEntry `json:"entries"`
+
+	// Path 规范化后的相对路径，根目录本身是空串
+	Path string `json:"path"`
+
+	// Root 根目录在容器里的绝对路径，例如 /sources
+	Root string `json:"root"`
 }
 
 // ErrorBody defines model for ErrorBody.
@@ -259,6 +337,10 @@ type ErrorResponse struct {
 	Error ErrorBody `json:"error"`
 }
 
+// GroupStatus 一次任务运行的整体结果（docs/03 §4.2）：有运行中的是 running，其次是 queued；全部成功是 success，
+// 成功但有警告是 warning；有成功也有失败是 partial；全部失败是 failed（全部已取消或全部已中断时是这两种）。
+type GroupStatus string
+
 // LoginInput defines model for LoginInput.
 type LoginInput struct {
 	Password string `json:"password"`
@@ -277,6 +359,86 @@ type MountedDir struct {
 
 	// ReadOnly 是否只读挂载（只在 Linux 上能判断，其他平台为 false）
 	ReadOnly bool `json:"readOnly"`
+}
+
+// Plan defines model for Plan.
+type Plan struct {
+	CreatedAt time.Time `json:"createdAt"`
+
+	// Cron 5 段 cron 表达式；为空表示只手动运行
+	Cron     string             `json:"cron"`
+	Enabled  bool               `json:"enabled"`
+	Excludes []string           `json:"excludes"`
+	Id       openapi_types.UUID `json:"id"`
+	LastRun  *PlanLastRun       `json:"lastRun,omitempty"`
+	Name     string             `json:"name"`
+
+	// NextRunAt 下一次按计划运行的时刻；停用或没有计划时没有
+	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
+
+	// Options 备份选项（docs/03 §4.1）
+	Options PlanOptions `json:"options"`
+
+	// Retention 保留策略（docs/03 §4.3）。0 或不填表示这一项不保留；全部为 0 表示不清理
+	Retention Retention `json:"retention"`
+
+	// Sources 源目录，相对于 /sources 的路径
+	Sources []string `json:"sources"`
+
+	// Targets 目标仓库，按执行的先后顺序
+	Targets   []PlanTarget `json:"targets"`
+	UpdatedAt time.Time    `json:"updatedAt"`
+}
+
+// PlanInput defines model for PlanInput.
+type PlanInput struct {
+	Cron     *string   `json:"cron,omitempty"`
+	Enabled  *bool     `json:"enabled,omitempty"`
+	Excludes *[]string `json:"excludes,omitempty"`
+	Name     string    `json:"name"`
+
+	// Options 备份选项（docs/03 §4.1）
+	Options *PlanOptions `json:"options,omitempty"`
+
+	// Retention 保留策略（docs/03 §4.3）。0 或不填表示这一项不保留；全部为 0 表示不清理
+	Retention *Retention           `json:"retention,omitempty"`
+	Sources   []string             `json:"sources"`
+	Targets   []openapi_types.UUID `json:"targets"`
+}
+
+// PlanLastRun defines model for PlanLastRun.
+type PlanLastRun struct {
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	GroupId    string     `json:"groupId"`
+	QueuedAt   time.Time  `json:"queuedAt"`
+
+	// Status 一次任务运行的整体结果（docs/03 §4.2）：有运行中的是 running，其次是 queued；全部成功是 success，
+	// 成功但有警告是 warning；有成功也有失败是 partial；全部失败是 failed（全部已取消或全部已中断时是这两种）。
+	Status GroupStatus `json:"status"`
+}
+
+// PlanOptions 备份选项（docs/03 §4.1）
+type PlanOptions struct {
+	// ExcludeCaches --exclude-caches
+	ExcludeCaches *bool `json:"excludeCaches,omitempty"`
+
+	// IgnoreInode --ignore-inode
+	IgnoreInode *bool `json:"ignoreInode,omitempty"`
+
+	// OneFileSystem --one-file-system
+	OneFileSystem *bool `json:"oneFileSystem,omitempty"`
+}
+
+// PlanRunStarted defines model for PlanRunStarted.
+type PlanRunStarted struct {
+	GroupId string `json:"groupId"`
+	Runs    []Run  `json:"runs"`
+}
+
+// PlanTarget defines model for PlanTarget.
+type PlanTarget struct {
+	RepositoryId   openapi_types.UUID `json:"repositoryId"`
+	RepositoryName string             `json:"repositoryName"`
 }
 
 // Repository defines model for Repository.
@@ -383,6 +545,16 @@ type RepositoryUpdateInput struct {
 	PruneCron string            `json:"pruneCron"`
 }
 
+// Retention 保留策略（docs/03 §4.3）。0 或不填表示这一项不保留；全部为 0 表示不清理
+type Retention struct {
+	Daily   *int `json:"daily,omitempty"`
+	Hourly  *int `json:"hourly,omitempty"`
+	Last    *int `json:"last,omitempty"`
+	Monthly *int `json:"monthly,omitempty"`
+	Weekly  *int `json:"weekly,omitempty"`
+	Yearly  *int `json:"yearly,omitempty"`
+}
+
 // Run defines model for Run.
 type Run struct {
 	// Error 失败的原因，restic 的报错原样放在这里
@@ -440,6 +612,12 @@ type S3ConfigBucketLookup string
 // S3ConfigPreset 服务商预设，决定默认的寻址方式
 type S3ConfigPreset string
 
+// SchedulePreview defines model for SchedulePreview.
+type SchedulePreview struct {
+	Next     []time.Time `json:"next"`
+	Timezone string      `json:"timezone"`
+}
+
 // SetupCodeInput defines model for SetupCodeInput.
 type SetupCodeInput struct {
 	// SetupCode 8 位初始化码，不区分大小写，可以带分隔符
@@ -483,6 +661,36 @@ type SetupStatus struct {
 	//
 	// Examples: Asia/Shanghai
 	Timezone *string `json:"timezone,omitempty"`
+}
+
+// Snapshot defines model for Snapshot.
+type Snapshot struct {
+	Hostname string   `json:"hostname"`
+	Id       string   `json:"id"`
+	Paths    []string `json:"paths"`
+	Pinned   bool     `json:"pinned"`
+
+	// PlanId 由 eb-plan-<任务 ID> 标签得出；其他工具生成的快照没有
+	PlanId       *string            `json:"planId,omitempty"`
+	RepositoryId openapi_types.UUID `json:"repositoryId"`
+	ShortId      string             `json:"shortId"`
+
+	// Summary 生成这个快照的 backup 的汇总
+	Summary *SnapshotSummary `json:"summary,omitempty"`
+	Tags    []string         `json:"tags"`
+	Time    time.Time        `json:"time"`
+}
+
+// SnapshotSummary 生成这个快照的 backup 的汇总
+type SnapshotSummary struct {
+	// DataAdded 新增的数据量（压缩前）
+	DataAdded           int64  `json:"dataAdded"`
+	DataAddedPacked     *int64 `json:"dataAddedPacked,omitempty"`
+	FilesChanged        int64  `json:"filesChanged"`
+	FilesNew            int64  `json:"filesNew"`
+	FilesUnmodified     int64  `json:"filesUnmodified"`
+	TotalBytesProcessed int64  `json:"totalBytesProcessed"`
+	TotalFilesProcessed int64  `json:"totalFilesProcessed"`
 }
 
 // Storage defines model for Storage.
@@ -624,8 +832,25 @@ type WebdavConfigVendor string
 // Id defines model for Id.
 type Id = openapi_types.UUID
 
+// SnapshotId defines model for SnapshotId.
+type SnapshotId = string
+
 // Error defines model for Error.
 type Error = ErrorResponse
+
+// ListDirectoryParams defines parameters for ListDirectory.
+type ListDirectoryParams struct {
+	Root ListDirectoryParamsRoot `form:"root" json:"root"`
+	Path *string                 `form:"path,omitempty" json:"path,omitempty"`
+}
+
+// ListDirectoryParamsRoot defines parameters for ListDirectory.
+type ListDirectoryParamsRoot string
+
+// SetPlanEnabledJSONBody defines body for SetPlanEnabled for application/json ContentType.
+type SetPlanEnabledJSONBody struct {
+	Enabled bool `json:"enabled"`
+}
 
 // GetRecoveryKitJSONBody defines body for GetRecoveryKit for application/json ContentType.
 type GetRecoveryKitJSONBody struct {
@@ -648,11 +873,26 @@ type GetRunLogParams struct {
 	Offset *int64 `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// PreviewScheduleParams defines parameters for PreviewSchedule.
+type PreviewScheduleParams struct {
+	Cron  string `form:"cron" json:"cron"`
+	Count *int   `form:"count,omitempty" json:"count,omitempty"`
+}
+
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginInput
 
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = ChangePasswordInput
+
+// CreatePlanJSONRequestBody defines body for CreatePlan for application/json ContentType.
+type CreatePlanJSONRequestBody = PlanInput
+
+// UpdatePlanJSONRequestBody defines body for UpdatePlan for application/json ContentType.
+type UpdatePlanJSONRequestBody = PlanInput
+
+// SetPlanEnabledJSONRequestBody defines body for SetPlanEnabled for application/json ContentType.
+type SetPlanEnabledJSONRequestBody SetPlanEnabledJSONBody
 
 // CreateRepositoryJSONRequestBody defines body for CreateRepository for application/json ContentType.
 type CreateRepositoryJSONRequestBody = RepositoryCreateInput
@@ -689,12 +929,42 @@ type ServerInterface interface {
 	// Logout 退出登录
 	// (POST /auth/logout)
 	Logout(w http.ResponseWriter, r *http.Request)
+	// ListDirectory 浏览源目录或恢复目录下的子目录
+	// (GET /fs)
+	ListDirectory(w http.ResponseWriter, r *http.Request, params ListDirectoryParams)
 	// GetMe 当前用户
 	// (GET /me)
 	GetMe(w http.ResponseWriter, r *http.Request)
 	// ChangePassword 修改密码
 	// (PUT /me/password)
 	ChangePassword(w http.ResponseWriter, r *http.Request)
+	// ListPlans 备份任务列表
+	// (GET /plans)
+	ListPlans(w http.ResponseWriter, r *http.Request)
+	// CreatePlan 新建备份任务
+	// (POST /plans)
+	CreatePlan(w http.ResponseWriter, r *http.Request)
+	// DeletePlan 删除任务
+	// (DELETE /plans/{id})
+	DeletePlan(w http.ResponseWriter, r *http.Request, id Id)
+	// GetPlan 任务详情
+	// (GET /plans/{id})
+	GetPlan(w http.ResponseWriter, r *http.Request, id Id)
+	// UpdatePlan 修改任务
+	// (PUT /plans/{id})
+	UpdatePlan(w http.ResponseWriter, r *http.Request, id Id)
+	// CancelPlan 取消任务正在进行的这次运行
+	// (POST /plans/{id}/cancel)
+	CancelPlan(w http.ResponseWriter, r *http.Request, id Id)
+	// SetPlanEnabled 启用或停用任务
+	// (PUT /plans/{id}/enabled)
+	SetPlanEnabled(w http.ResponseWriter, r *http.Request, id Id)
+	// RunPlan 立即运行
+	// (POST /plans/{id}/run)
+	RunPlan(w http.ResponseWriter, r *http.Request, id Id)
+	// ListPlanSnapshots 任务的快照（各目标的都在，用 repositoryId 区分）
+	// (GET /plans/{id}/snapshots)
+	ListPlanSnapshots(w http.ResponseWriter, r *http.Request, id Id)
 	// ListRepositories 仓库列表
 	// (GET /repositories)
 	ListRepositories(w http.ResponseWriter, r *http.Request)
@@ -725,6 +995,18 @@ type ServerInterface interface {
 	// SelftestRepository 自检
 	// (POST /repositories/{id}/selftest)
 	SelftestRepository(w http.ResponseWriter, r *http.Request, id Id)
+	// ListRepositorySnapshots 仓库里的全部快照
+	// (GET /repositories/{id}/snapshots)
+	ListRepositorySnapshots(w http.ResponseWriter, r *http.Request, id Id)
+	// DeleteSnapshot 删除快照
+	// (DELETE /repositories/{id}/snapshots/{sid})
+	DeleteSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId)
+	// PinSnapshot 锁定快照，不被保留策略清理
+	// (POST /repositories/{id}/snapshots/{sid}/pin)
+	PinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId)
+	// UnpinSnapshot 取消锁定
+	// (POST /repositories/{id}/snapshots/{sid}/unpin)
+	UnpinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId)
 	// ListRuns 运行记录
 	// (GET /runs)
 	ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams)
@@ -737,6 +1019,9 @@ type ServerInterface interface {
 	// GetRunLog 运行日志
 	// (GET /runs/{id}/log)
 	GetRunLog(w http.ResponseWriter, r *http.Request, id Id, params GetRunLogParams)
+	// PreviewSchedule cron 表达式接下来几次运行的时刻
+	// (GET /schedule/preview)
+	PreviewSchedule(w http.ResponseWriter, r *http.Request, params PreviewScheduleParams)
 	// Setup 完成初始化
 	// (POST /setup)
 	Setup(w http.ResponseWriter, r *http.Request)
@@ -787,6 +1072,12 @@ func (_ Unimplemented) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListDirectory 浏览源目录或恢复目录下的子目录
+// (GET /fs)
+func (_ Unimplemented) ListDirectory(w http.ResponseWriter, r *http.Request, params ListDirectoryParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetMe 当前用户
 // (GET /me)
 func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
@@ -796,6 +1087,60 @@ func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
 // ChangePassword 修改密码
 // (PUT /me/password)
 func (_ Unimplemented) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListPlans 备份任务列表
+// (GET /plans)
+func (_ Unimplemented) ListPlans(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreatePlan 新建备份任务
+// (POST /plans)
+func (_ Unimplemented) CreatePlan(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeletePlan 删除任务
+// (DELETE /plans/{id})
+func (_ Unimplemented) DeletePlan(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetPlan 任务详情
+// (GET /plans/{id})
+func (_ Unimplemented) GetPlan(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdatePlan 修改任务
+// (PUT /plans/{id})
+func (_ Unimplemented) UpdatePlan(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelPlan 取消任务正在进行的这次运行
+// (POST /plans/{id}/cancel)
+func (_ Unimplemented) CancelPlan(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetPlanEnabled 启用或停用任务
+// (PUT /plans/{id}/enabled)
+func (_ Unimplemented) SetPlanEnabled(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RunPlan 立即运行
+// (POST /plans/{id}/run)
+func (_ Unimplemented) RunPlan(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListPlanSnapshots 任务的快照（各目标的都在，用 repositoryId 区分）
+// (GET /plans/{id}/snapshots)
+func (_ Unimplemented) ListPlanSnapshots(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -859,6 +1204,30 @@ func (_ Unimplemented) SelftestRepository(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListRepositorySnapshots 仓库里的全部快照
+// (GET /repositories/{id}/snapshots)
+func (_ Unimplemented) ListRepositorySnapshots(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteSnapshot 删除快照
+// (DELETE /repositories/{id}/snapshots/{sid})
+func (_ Unimplemented) DeleteSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PinSnapshot 锁定快照，不被保留策略清理
+// (POST /repositories/{id}/snapshots/{sid}/pin)
+func (_ Unimplemented) PinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UnpinSnapshot 取消锁定
+// (POST /repositories/{id}/snapshots/{sid}/unpin)
+func (_ Unimplemented) UnpinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListRuns 运行记录
 // (GET /runs)
 func (_ Unimplemented) ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams) {
@@ -880,6 +1249,12 @@ func (_ Unimplemented) CancelRun(w http.ResponseWriter, r *http.Request, id Id) 
 // GetRunLog 运行日志
 // (GET /runs/{id}/log)
 func (_ Unimplemented) GetRunLog(w http.ResponseWriter, r *http.Request, id Id, params GetRunLogParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewSchedule cron 表达式接下来几次运行的时刻
+// (GET /schedule/preview)
+func (_ Unimplemented) PreviewSchedule(w http.ResponseWriter, r *http.Request, params PreviewScheduleParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -986,6 +1361,52 @@ func (siw *ServerInterfaceWrapper) Logout(w http.ResponseWriter, r *http.Request
 	handler.ServeHTTP(w, r)
 }
 
+// ListDirectory operation middleware
+func (siw *ServerInterfaceWrapper) ListDirectory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListDirectoryParams
+
+	// ------------- Required query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListDirectory(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMe operation middleware
 func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
 
@@ -1005,6 +1426,216 @@ func (siw *ServerInterfaceWrapper) ChangePassword(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ChangePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPlans operation middleware
+func (siw *ServerInterfaceWrapper) ListPlans(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPlans(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreatePlan operation middleware
+func (siw *ServerInterfaceWrapper) CreatePlan(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreatePlan(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeletePlan operation middleware
+func (siw *ServerInterfaceWrapper) DeletePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeletePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPlan operation middleware
+func (siw *ServerInterfaceWrapper) GetPlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdatePlan operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdatePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelPlan operation middleware
+func (siw *ServerInterfaceWrapper) CancelPlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelPlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetPlanEnabled operation middleware
+func (siw *ServerInterfaceWrapper) SetPlanEnabled(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetPlanEnabled(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunPlan operation middleware
+func (siw *ServerInterfaceWrapper) RunPlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunPlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPlanSnapshots operation middleware
+func (siw *ServerInterfaceWrapper) ListPlanSnapshots(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPlanSnapshots(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1226,6 +1857,137 @@ func (siw *ServerInterfaceWrapper) SelftestRepository(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListRepositorySnapshots operation middleware
+func (siw *ServerInterfaceWrapper) ListRepositorySnapshots(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRepositorySnapshots(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSnapshot operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSnapshot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sid" -------------
+	var sid SnapshotId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sid", chi.URLParam(r, "sid"), &sid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSnapshot(w, r, id, sid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PinSnapshot operation middleware
+func (siw *ServerInterfaceWrapper) PinSnapshot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sid" -------------
+	var sid SnapshotId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sid", chi.URLParam(r, "sid"), &sid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PinSnapshot(w, r, id, sid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnpinSnapshot operation middleware
+func (siw *ServerInterfaceWrapper) UnpinSnapshot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sid" -------------
+	var sid SnapshotId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sid", chi.URLParam(r, "sid"), &sid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnpinSnapshot(w, r, id, sid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRuns operation middleware
 func (siw *ServerInterfaceWrapper) ListRuns(w http.ResponseWriter, r *http.Request) {
 
@@ -1409,6 +2171,52 @@ func (siw *ServerInterfaceWrapper) GetRunLog(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetRunLog(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewSchedule operation middleware
+func (siw *ServerInterfaceWrapper) PreviewSchedule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewScheduleParams
+
+	// ------------- Required query parameter "cron" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "cron", r.URL.Query(), &params.Cron, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cron"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cron", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "count" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "count", r.URL.Query(), &params.Count, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "count"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "count", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewSchedule(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1821,6 +2629,51 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/repositories/{id}/recovery-kit", wrapper.GetRecoveryKit)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/fs", wrapper.ListDirectory)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/schedule/preview", wrapper.PreviewSchedule)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/plans", wrapper.ListPlans)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/plans", wrapper.CreatePlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/plans/{id}", wrapper.DeletePlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/plans/{id}", wrapper.GetPlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/plans/{id}", wrapper.UpdatePlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/plans/{id}/enabled", wrapper.SetPlanEnabled)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/plans/{id}/run", wrapper.RunPlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/plans/{id}/cancel", wrapper.CancelPlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/plans/{id}/snapshots", wrapper.ListPlanSnapshots)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/repositories/{id}/snapshots", wrapper.ListRepositorySnapshots)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/repositories/{id}/snapshots/{sid}", wrapper.DeleteSnapshot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/{id}/snapshots/{sid}/pin", wrapper.PinSnapshot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/repositories/{id}/snapshots/{sid}/unpin", wrapper.UnpinSnapshot)
+	})
 
 	return r
 }
@@ -1898,6 +2751,45 @@ func (response LogoutdefaultJSONResponse) VisitLogoutResponse(w http.ResponseWri
 	return err
 }
 
+type ListDirectoryRequestObject struct {
+	Params ListDirectoryParams
+}
+
+type ListDirectoryResponseObject interface {
+	VisitListDirectoryResponse(w http.ResponseWriter) error
+}
+
+type ListDirectory200JSONResponse DirListing
+
+func (response ListDirectory200JSONResponse) VisitListDirectoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDirectorydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListDirectorydefaultJSONResponse) VisitListDirectoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMeRequestObject struct {
 }
 
@@ -1958,6 +2850,346 @@ type ChangePassworddefaultJSONResponse struct {
 }
 
 func (response ChangePassworddefaultJSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlansRequestObject struct {
+}
+
+type ListPlansResponseObject interface {
+	VisitListPlansResponse(w http.ResponseWriter) error
+}
+
+type ListPlans200JSONResponse []Plan
+
+func (response ListPlans200JSONResponse) VisitListPlansResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlansdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListPlansdefaultJSONResponse) VisitListPlansResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePlanRequestObject struct {
+	Body *CreatePlanJSONRequestBody
+}
+
+type CreatePlanResponseObject interface {
+	VisitCreatePlanResponse(w http.ResponseWriter) error
+}
+
+type CreatePlan201JSONResponse Plan
+
+func (response CreatePlan201JSONResponse) VisitCreatePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePlandefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CreatePlandefaultJSONResponse) VisitCreatePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePlanRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeletePlanResponseObject interface {
+	VisitDeletePlanResponse(w http.ResponseWriter) error
+}
+
+type DeletePlan204Response struct {
+}
+
+func (response DeletePlan204Response) VisitDeletePlanResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeletePlandefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DeletePlandefaultJSONResponse) VisitDeletePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPlanRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetPlanResponseObject interface {
+	VisitGetPlanResponse(w http.ResponseWriter) error
+}
+
+type GetPlan200JSONResponse Plan
+
+func (response GetPlan200JSONResponse) VisitGetPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPlandefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetPlandefaultJSONResponse) VisitGetPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePlanRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdatePlanJSONRequestBody
+}
+
+type UpdatePlanResponseObject interface {
+	VisitUpdatePlanResponse(w http.ResponseWriter) error
+}
+
+type UpdatePlan200JSONResponse Plan
+
+func (response UpdatePlan200JSONResponse) VisitUpdatePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePlandefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response UpdatePlandefaultJSONResponse) VisitUpdatePlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelPlanRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type CancelPlanResponseObject interface {
+	VisitCancelPlanResponse(w http.ResponseWriter) error
+}
+
+type CancelPlan202Response struct {
+}
+
+func (response CancelPlan202Response) VisitCancelPlanResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type CancelPlandefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CancelPlandefaultJSONResponse) VisitCancelPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPlanEnabledRequestObject struct {
+	Id   Id `json:"id"`
+	Body *SetPlanEnabledJSONRequestBody
+}
+
+type SetPlanEnabledResponseObject interface {
+	VisitSetPlanEnabledResponse(w http.ResponseWriter) error
+}
+
+type SetPlanEnabled200JSONResponse Plan
+
+func (response SetPlanEnabled200JSONResponse) VisitSetPlanEnabledResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPlanEnableddefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SetPlanEnableddefaultJSONResponse) VisitSetPlanEnabledResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunPlanRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type RunPlanResponseObject interface {
+	VisitRunPlanResponse(w http.ResponseWriter) error
+}
+
+type RunPlan202JSONResponse PlanRunStarted
+
+func (response RunPlan202JSONResponse) VisitRunPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunPlandefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RunPlandefaultJSONResponse) VisitRunPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlanSnapshotsRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListPlanSnapshotsResponseObject interface {
+	VisitListPlanSnapshotsResponse(w http.ResponseWriter) error
+}
+
+type ListPlanSnapshots200JSONResponse []Snapshot
+
+func (response ListPlanSnapshots200JSONResponse) VisitListPlanSnapshotsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlanSnapshotsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListPlanSnapshotsdefaultJSONResponse) VisitListPlanSnapshotsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2362,6 +3594,159 @@ func (response SelftestRepositorydefaultJSONResponse) VisitSelftestRepositoryRes
 	return err
 }
 
+type ListRepositorySnapshotsRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListRepositorySnapshotsResponseObject interface {
+	VisitListRepositorySnapshotsResponse(w http.ResponseWriter) error
+}
+
+type ListRepositorySnapshots200JSONResponse []Snapshot
+
+func (response ListRepositorySnapshots200JSONResponse) VisitListRepositorySnapshotsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRepositorySnapshotsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListRepositorySnapshotsdefaultJSONResponse) VisitListRepositorySnapshotsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSnapshotRequestObject struct {
+	Id  Id         `json:"id"`
+	Sid SnapshotId `json:"sid"`
+}
+
+type DeleteSnapshotResponseObject interface {
+	VisitDeleteSnapshotResponse(w http.ResponseWriter) error
+}
+
+type DeleteSnapshot204Response struct {
+}
+
+func (response DeleteSnapshot204Response) VisitDeleteSnapshotResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteSnapshotdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DeleteSnapshotdefaultJSONResponse) VisitDeleteSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PinSnapshotRequestObject struct {
+	Id  Id         `json:"id"`
+	Sid SnapshotId `json:"sid"`
+}
+
+type PinSnapshotResponseObject interface {
+	VisitPinSnapshotResponse(w http.ResponseWriter) error
+}
+
+type PinSnapshot200JSONResponse Snapshot
+
+func (response PinSnapshot200JSONResponse) VisitPinSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PinSnapshotdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response PinSnapshotdefaultJSONResponse) VisitPinSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnpinSnapshotRequestObject struct {
+	Id  Id         `json:"id"`
+	Sid SnapshotId `json:"sid"`
+}
+
+type UnpinSnapshotResponseObject interface {
+	VisitUnpinSnapshotResponse(w http.ResponseWriter) error
+}
+
+type UnpinSnapshot200JSONResponse Snapshot
+
+func (response UnpinSnapshot200JSONResponse) VisitUnpinSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnpinSnapshotdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response UnpinSnapshotdefaultJSONResponse) VisitUnpinSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRunsRequestObject struct {
 	Params ListRunsParams
 }
@@ -2515,6 +3900,45 @@ type GetRunLogdefaultJSONResponse struct {
 }
 
 func (response GetRunLogdefaultJSONResponse) VisitGetRunLogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewScheduleRequestObject struct {
+	Params PreviewScheduleParams
+}
+
+type PreviewScheduleResponseObject interface {
+	VisitPreviewScheduleResponse(w http.ResponseWriter) error
+}
+
+type PreviewSchedule200JSONResponse SchedulePreview
+
+func (response PreviewSchedule200JSONResponse) VisitPreviewScheduleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewScheduledefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response PreviewScheduledefaultJSONResponse) VisitPreviewScheduleResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2949,12 +4373,42 @@ type StrictServerInterface interface {
 	// Logout 退出登录
 	// (POST /auth/logout)
 	Logout(ctx context.Context, request LogoutRequestObject) (LogoutResponseObject, error)
+	// ListDirectory 浏览源目录或恢复目录下的子目录
+	// (GET /fs)
+	ListDirectory(ctx context.Context, request ListDirectoryRequestObject) (ListDirectoryResponseObject, error)
 	// GetMe 当前用户
 	// (GET /me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
 	// ChangePassword 修改密码
 	// (PUT /me/password)
 	ChangePassword(ctx context.Context, request ChangePasswordRequestObject) (ChangePasswordResponseObject, error)
+	// ListPlans 备份任务列表
+	// (GET /plans)
+	ListPlans(ctx context.Context, request ListPlansRequestObject) (ListPlansResponseObject, error)
+	// CreatePlan 新建备份任务
+	// (POST /plans)
+	CreatePlan(ctx context.Context, request CreatePlanRequestObject) (CreatePlanResponseObject, error)
+	// DeletePlan 删除任务
+	// (DELETE /plans/{id})
+	DeletePlan(ctx context.Context, request DeletePlanRequestObject) (DeletePlanResponseObject, error)
+	// GetPlan 任务详情
+	// (GET /plans/{id})
+	GetPlan(ctx context.Context, request GetPlanRequestObject) (GetPlanResponseObject, error)
+	// UpdatePlan 修改任务
+	// (PUT /plans/{id})
+	UpdatePlan(ctx context.Context, request UpdatePlanRequestObject) (UpdatePlanResponseObject, error)
+	// CancelPlan 取消任务正在进行的这次运行
+	// (POST /plans/{id}/cancel)
+	CancelPlan(ctx context.Context, request CancelPlanRequestObject) (CancelPlanResponseObject, error)
+	// SetPlanEnabled 启用或停用任务
+	// (PUT /plans/{id}/enabled)
+	SetPlanEnabled(ctx context.Context, request SetPlanEnabledRequestObject) (SetPlanEnabledResponseObject, error)
+	// RunPlan 立即运行
+	// (POST /plans/{id}/run)
+	RunPlan(ctx context.Context, request RunPlanRequestObject) (RunPlanResponseObject, error)
+	// ListPlanSnapshots 任务的快照（各目标的都在，用 repositoryId 区分）
+	// (GET /plans/{id}/snapshots)
+	ListPlanSnapshots(ctx context.Context, request ListPlanSnapshotsRequestObject) (ListPlanSnapshotsResponseObject, error)
 	// ListRepositories 仓库列表
 	// (GET /repositories)
 	ListRepositories(ctx context.Context, request ListRepositoriesRequestObject) (ListRepositoriesResponseObject, error)
@@ -2985,6 +4439,18 @@ type StrictServerInterface interface {
 	// SelftestRepository 自检
 	// (POST /repositories/{id}/selftest)
 	SelftestRepository(ctx context.Context, request SelftestRepositoryRequestObject) (SelftestRepositoryResponseObject, error)
+	// ListRepositorySnapshots 仓库里的全部快照
+	// (GET /repositories/{id}/snapshots)
+	ListRepositorySnapshots(ctx context.Context, request ListRepositorySnapshotsRequestObject) (ListRepositorySnapshotsResponseObject, error)
+	// DeleteSnapshot 删除快照
+	// (DELETE /repositories/{id}/snapshots/{sid})
+	DeleteSnapshot(ctx context.Context, request DeleteSnapshotRequestObject) (DeleteSnapshotResponseObject, error)
+	// PinSnapshot 锁定快照，不被保留策略清理
+	// (POST /repositories/{id}/snapshots/{sid}/pin)
+	PinSnapshot(ctx context.Context, request PinSnapshotRequestObject) (PinSnapshotResponseObject, error)
+	// UnpinSnapshot 取消锁定
+	// (POST /repositories/{id}/snapshots/{sid}/unpin)
+	UnpinSnapshot(ctx context.Context, request UnpinSnapshotRequestObject) (UnpinSnapshotResponseObject, error)
 	// ListRuns 运行记录
 	// (GET /runs)
 	ListRuns(ctx context.Context, request ListRunsRequestObject) (ListRunsResponseObject, error)
@@ -2997,6 +4463,9 @@ type StrictServerInterface interface {
 	// GetRunLog 运行日志
 	// (GET /runs/{id}/log)
 	GetRunLog(ctx context.Context, request GetRunLogRequestObject) (GetRunLogResponseObject, error)
+	// PreviewSchedule cron 表达式接下来几次运行的时刻
+	// (GET /schedule/preview)
+	PreviewSchedule(ctx context.Context, request PreviewScheduleRequestObject) (PreviewScheduleResponseObject, error)
 	// Setup 完成初始化
 	// (POST /setup)
 	Setup(ctx context.Context, request SetupRequestObject) (SetupResponseObject, error)
@@ -3129,6 +4598,32 @@ func (sh *strictHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ListDirectory operation middleware
+func (sh *strictHandler) ListDirectory(w http.ResponseWriter, r *http.Request, params ListDirectoryParams) {
+	var request ListDirectoryRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListDirectory(ctx, request.(ListDirectoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListDirectory")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListDirectoryResponseObject); ok {
+		if err := validResponse.VisitListDirectoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetMe operation middleware
 func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	var request GetMeRequestObject
@@ -3177,6 +4672,257 @@ func (sh *strictHandler) ChangePassword(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ChangePasswordResponseObject); ok {
 		if err := validResponse.VisitChangePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPlans operation middleware
+func (sh *strictHandler) ListPlans(w http.ResponseWriter, r *http.Request) {
+	var request ListPlansRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPlans(ctx, request.(ListPlansRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPlans")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPlansResponseObject); ok {
+		if err := validResponse.VisitListPlansResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreatePlan operation middleware
+func (sh *strictHandler) CreatePlan(w http.ResponseWriter, r *http.Request) {
+	var request CreatePlanRequestObject
+
+	var body CreatePlanJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreatePlan(ctx, request.(CreatePlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreatePlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreatePlanResponseObject); ok {
+		if err := validResponse.VisitCreatePlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeletePlan operation middleware
+func (sh *strictHandler) DeletePlan(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeletePlanRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeletePlan(ctx, request.(DeletePlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeletePlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeletePlanResponseObject); ok {
+		if err := validResponse.VisitDeletePlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPlan operation middleware
+func (sh *strictHandler) GetPlan(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetPlanRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPlan(ctx, request.(GetPlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPlanResponseObject); ok {
+		if err := validResponse.VisitGetPlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdatePlan operation middleware
+func (sh *strictHandler) UpdatePlan(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdatePlanRequestObject
+
+	request.Id = id
+
+	var body UpdatePlanJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdatePlan(ctx, request.(UpdatePlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdatePlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdatePlanResponseObject); ok {
+		if err := validResponse.VisitUpdatePlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelPlan operation middleware
+func (sh *strictHandler) CancelPlan(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CancelPlanRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CancelPlan(ctx, request.(CancelPlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelPlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelPlanResponseObject); ok {
+		if err := validResponse.VisitCancelPlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetPlanEnabled operation middleware
+func (sh *strictHandler) SetPlanEnabled(w http.ResponseWriter, r *http.Request, id Id) {
+	var request SetPlanEnabledRequestObject
+
+	request.Id = id
+
+	var body SetPlanEnabledJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetPlanEnabled(ctx, request.(SetPlanEnabledRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetPlanEnabled")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetPlanEnabledResponseObject); ok {
+		if err := validResponse.VisitSetPlanEnabledResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RunPlan operation middleware
+func (sh *strictHandler) RunPlan(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RunPlanRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RunPlan(ctx, request.(RunPlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RunPlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RunPlanResponseObject); ok {
+		if err := validResponse.VisitRunPlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPlanSnapshots operation middleware
+func (sh *strictHandler) ListPlanSnapshots(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListPlanSnapshotsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPlanSnapshots(ctx, request.(ListPlanSnapshotsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPlanSnapshots")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPlanSnapshotsResponseObject); ok {
+		if err := validResponse.VisitListPlanSnapshotsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -3464,6 +5210,113 @@ func (sh *strictHandler) SelftestRepository(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// ListRepositorySnapshots operation middleware
+func (sh *strictHandler) ListRepositorySnapshots(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListRepositorySnapshotsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListRepositorySnapshots(ctx, request.(ListRepositorySnapshotsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRepositorySnapshots")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRepositorySnapshotsResponseObject); ok {
+		if err := validResponse.VisitListRepositorySnapshotsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteSnapshot operation middleware
+func (sh *strictHandler) DeleteSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	var request DeleteSnapshotRequestObject
+
+	request.Id = id
+	request.Sid = sid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteSnapshot(ctx, request.(DeleteSnapshotRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteSnapshot")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteSnapshotResponseObject); ok {
+		if err := validResponse.VisitDeleteSnapshotResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PinSnapshot operation middleware
+func (sh *strictHandler) PinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	var request PinSnapshotRequestObject
+
+	request.Id = id
+	request.Sid = sid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PinSnapshot(ctx, request.(PinSnapshotRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PinSnapshot")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PinSnapshotResponseObject); ok {
+		if err := validResponse.VisitPinSnapshotResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UnpinSnapshot operation middleware
+func (sh *strictHandler) UnpinSnapshot(w http.ResponseWriter, r *http.Request, id Id, sid SnapshotId) {
+	var request UnpinSnapshotRequestObject
+
+	request.Id = id
+	request.Sid = sid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UnpinSnapshot(ctx, request.(UnpinSnapshotRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnpinSnapshot")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UnpinSnapshotResponseObject); ok {
+		if err := validResponse.VisitUnpinSnapshotResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListRuns operation middleware
 func (sh *strictHandler) ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams) {
 	var request ListRunsRequestObject
@@ -3562,6 +5415,32 @@ func (sh *strictHandler) GetRunLog(w http.ResponseWriter, r *http.Request, id Id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetRunLogResponseObject); ok {
 		if err := validResponse.VisitGetRunLogResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewSchedule operation middleware
+func (sh *strictHandler) PreviewSchedule(w http.ResponseWriter, r *http.Request, params PreviewScheduleParams) {
+	var request PreviewScheduleRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewSchedule(ctx, request.(PreviewScheduleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewSchedule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewScheduleResponseObject); ok {
+		if err := validResponse.VisitPreviewScheduleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

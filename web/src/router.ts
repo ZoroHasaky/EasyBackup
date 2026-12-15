@@ -35,10 +35,10 @@ export function createAppRouter(): Router {
         children: [
           { path: '', redirect: { name: 'overview' } },
           { path: 'overview', name: 'overview', component: () => import('./views/OverviewView.vue') },
-          { path: 'plans', name: 'plans', component: placeholder },
-          { path: 'plans/:id', name: 'plan', component: placeholder },
-          { path: 'runs', name: 'runs', component: placeholder },
-          { path: 'runs/:id', name: 'run', component: placeholder },
+          { path: 'plans', name: 'plans', component: () => import('./views/PlansView.vue') },
+          { path: 'plans/:id', name: 'plan', component: () => import('./views/PlanDetailView.vue') },
+          { path: 'runs', name: 'runs', component: () => import('./views/RunsView.vue') },
+          { path: 'runs/:id', name: 'run', component: () => import('./views/RunDetailView.vue') },
           {
             path: 'repositories',
             name: 'repositories',

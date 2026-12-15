@@ -497,6 +497,276 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 浏览源目录或恢复目录下的子目录
+         * @description 只列出目录。path 是相对于根目录的路径，空表示根目录本身。路径先规范化，再确认它在根目录内；
+         *     指向根目录之外的符号链接不列出，也不能进入（docs/03 §12）。
+         */
+        get: operations["listDirectory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/schedule/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * cron 表达式接下来几次运行的时刻
+         * @description 5 段 cron 表达式，按容器的时区（TZ）计算。表达式不对时返回 400，field 是 cron。
+         */
+        get: operations["previewSchedule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 备份任务列表 */
+        get: operations["listPlans"];
+        put?: never;
+        /**
+         * 新建备份任务
+         * @description 名称重复 409 plan_name_taken。字段不对时 400，details.field 是出错的字段。
+         */
+        post: operations["createPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** 任务详情 */
+        get: operations["getPlan"];
+        /** 修改任务 */
+        put: operations["updatePlan"];
+        post?: never;
+        /**
+         * 删除任务
+         * @description 仓库里已有的快照不删除，在仓库详情里照常显示。任务正在运行时返回 409 plan_running。
+         */
+        delete: operations["deletePlan"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 启用或停用任务
+         * @description 停用后计划不再触发，仍然可以手动运行。
+         */
+        put: operations["setPlanEnabled"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 立即运行
+         * @description 每个目标放进队列一条运行记录，用同一个 groupId 关联（docs/03 §4.2）。这个任务已经在排队或运行时
+         *     返回 409 plan_running。
+         */
+        post: operations["runPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消任务正在进行的这次运行
+         * @description 这次运行里排队中的目标直接记为已取消，运行中的通知 restic 停止。没有在排队或运行时返回 409 conflict。
+         */
+        post: operations["cancelPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 任务的快照（各目标的都在，用 repositoryId 区分）
+         * @description 来自快照缓存（docs/03 §4.4），按时间倒序。
+         */
+        get: operations["listPlanSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 仓库里的全部快照
+         * @description 来自快照缓存，包括不属于任何任务的。刷新用 POST /repositories/{id}/refresh。
+         */
+        get: operations["listRepositorySnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/snapshots/{sid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除快照
+         * @description restic forget，只删除快照记录，空间由清理回收（docs/03 §4.3）。同步执行；仓库正在运行别的操作时
+         *     返回 409 repository_busy。
+         */
+        delete: operations["deleteSnapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/snapshots/{sid}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 锁定快照，不被保留策略清理
+         * @description 加上 eb-keep 标签。restic 改标签时会生成新的快照记录，返回的是新的快照（ID 不同）。仓库忙时 409 repository_busy。
+         */
+        post: operations["pinSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/repositories/{id}/snapshots/{sid}/unpin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消锁定
+         * @description 去掉 eb-keep 标签，返回新的快照。仓库忙时 409 repository_busy。
+         */
+        post: operations["unpinSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -790,6 +1060,138 @@ export interface components {
             checkCron: string;
             checkReadPercent: number;
         };
+        DirListing: {
+            /** @description 根目录在容器里的绝对路径，例如 /sources */
+            root: string;
+            /** @description 规范化后的相对路径，根目录本身是空串 */
+            path: string;
+            entries: components["schemas"]["DirEntry"][];
+        };
+        DirEntry: {
+            name: string;
+            /** @description 相对于根目录的路径，用 / 分隔 */
+            path: string;
+            /** @description 所在的文件系统是否只读挂载 */
+            readOnly: boolean;
+            /** @description 下面还有没有子目录 */
+            hasChildren: boolean;
+        };
+        SchedulePreview: {
+            timezone: string;
+            next: string[];
+        };
+        /** @description 备份选项（docs/03 §4.1） */
+        PlanOptions: {
+            /** @description --exclude-caches */
+            excludeCaches?: boolean;
+            /** @description --one-file-system */
+            oneFileSystem?: boolean;
+            /** @description --ignore-inode */
+            ignoreInode?: boolean;
+        };
+        /** @description 保留策略（docs/03 §4.3）。0 或不填表示这一项不保留；全部为 0 表示不清理 */
+        Retention: {
+            last?: number;
+            hourly?: number;
+            daily?: number;
+            weekly?: number;
+            monthly?: number;
+            yearly?: number;
+        };
+        PlanTarget: {
+            /** Format: uuid */
+            repositoryId: string;
+            repositoryName: string;
+        };
+        /**
+         * @description 一次任务运行的整体结果（docs/03 §4.2）：有运行中的是 running，其次是 queued；全部成功是 success，
+         *     成功但有警告是 warning；有成功也有失败是 partial；全部失败是 failed（全部已取消或全部已中断时是这两种）。
+         * @enum {string}
+         */
+        GroupStatus: "queued" | "running" | "success" | "warning" | "partial" | "failed" | "cancelled" | "interrupted";
+        PlanLastRun: {
+            groupId: string;
+            status: components["schemas"]["GroupStatus"];
+            /** Format: date-time */
+            queuedAt: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        Plan: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            enabled: boolean;
+            /** @description 源目录，相对于 /sources 的路径 */
+            sources: string[];
+            excludes: string[];
+            options: components["schemas"]["PlanOptions"];
+            /** @description 5 段 cron 表达式；为空表示只手动运行 */
+            cron: string;
+            retention: components["schemas"]["Retention"];
+            /** @description 目标仓库，按执行的先后顺序 */
+            targets: components["schemas"]["PlanTarget"][];
+            /**
+             * Format: date-time
+             * @description 下一次按计划运行的时刻；停用或没有计划时没有
+             */
+            nextRunAt?: string;
+            lastRun?: components["schemas"]["PlanLastRun"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        PlanInput: {
+            name: string;
+            /** @default true */
+            enabled: boolean;
+            sources: string[];
+            excludes?: string[];
+            options?: components["schemas"]["PlanOptions"];
+            cron?: string;
+            retention?: components["schemas"]["Retention"];
+            targets: string[];
+        };
+        PlanRunStarted: {
+            groupId: string;
+            runs: components["schemas"]["Run"][];
+        };
+        /** @description 生成这个快照的 backup 的汇总 */
+        SnapshotSummary: {
+            /** Format: int64 */
+            filesNew: number;
+            /** Format: int64 */
+            filesChanged: number;
+            /** Format: int64 */
+            filesUnmodified: number;
+            /**
+             * Format: int64
+             * @description 新增的数据量（压缩前）
+             */
+            dataAdded: number;
+            /** Format: int64 */
+            dataAddedPacked?: number;
+            /** Format: int64 */
+            totalFilesProcessed: number;
+            /** Format: int64 */
+            totalBytesProcessed: number;
+        };
+        Snapshot: {
+            id: string;
+            shortId: string;
+            /** Format: uuid */
+            repositoryId: string;
+            /** Format: date-time */
+            time: string;
+            hostname: string;
+            paths: string[];
+            tags: string[];
+            /** @description 由 eb-plan-<任务 ID> 标签得出；其他工具生成的快照没有 */
+            planId?: string;
+            pinned: boolean;
+            summary?: components["schemas"]["SnapshotSummary"];
+        };
         User: {
             /** Format: uuid */
             id: string;
@@ -827,6 +1229,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description restic 的快照 ID（完整的 64 位十六进制） */
+        SnapshotId: string;
         Id: string;
     };
     requestBodies: never;
@@ -1511,6 +1915,363 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDirectory: {
+        parameters: {
+            query: {
+                root: "sources" | "restore";
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 子目录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirListing"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewSchedule: {
+        parameters: {
+            query: {
+                cron: string;
+                count?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 接下来的运行时刻 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulePreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全部任务，按名称排序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanInput"];
+            };
+        };
+        responses: {
+            /** @description 新建的任务 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 任务 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updatePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanInput"];
+            };
+        };
+        responses: {
+            /** @description 修改后的任务 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deletePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setPlanEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 修改后的任务 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    runPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已放进队列 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanRunStarted"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已请求取消 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPlanSnapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 快照 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRepositorySnapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 快照 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pinSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 锁定后的快照 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    unpinSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 取消锁定后的快照 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"];
                 };
             };
             default: components["responses"]["Error"];
