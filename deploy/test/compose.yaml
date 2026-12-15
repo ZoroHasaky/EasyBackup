@@ -1,0 +1,36 @@
+# 验收用的 S3 和 WebDAV 测试端点（docs/05 §2.4、M1-8）。用 easybackup 镜像里自带的 rclone，不引入额外的镜像。
+# 和要验收的实例放在同一个 compose 项目里，实例用服务名访问：
+#   S3     http://eb-s3:9000     Access Key eb-test-key / Secret Key eb-test-secret-123，桶 eb-test
+#   WebDAV http://eb-dav:8080    用户 eb-dav / 密码 eb-dav-pass-123
+# 用法：docker compose -f compose.yaml -f test/compose.yaml up -d
+services:
+  eb-s3:
+    image: ${EASYBACKUP_IMAGE:-easybackup:local}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mkdir -p /srv/s3/eb-test &&
+        exec rclone serve s3 /srv/s3 --addr :9000 --auth-key eb-test-key,eb-test-secret-123
+        --force-path-style --vfs-cache-mode writes --config /dev/null
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/"]
+      interval: 5s
+    volumes:
+      - eb-s3:/srv/s3
+    restart: unless-stopped
+  eb-dav:
+    image: ${EASYBACKUP_IMAGE:-easybackup:local}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mkdir -p /srv/dav &&
+        exec rclone serve webdav /srv/dav --addr :8080 --user eb-dav --pass eb-dav-pass-123 --config /dev/null
+    volumes:
+      - eb-dav:/srv/dav
+    restart: unless-stopped
+  easybackup:
+    depends_on: [eb-s3, eb-dav]
+
+volumes:
+  eb-s3:
+  eb-dav:

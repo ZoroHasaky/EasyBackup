@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # 在 fn 上从代码包构建并启动 EasyBackup（docs/05 §2.4）。在 fn 上运行：
-#   bash deploy.sh <实例目录> <端口>
-#   例：bash deploy.sh /vol1/1000/easybackup-ci/m0 18810     临时的验收实例
-#       bash deploy.sh /vol1/1000/easybackup 8810            供用户试用的长期实例
+#   bash deploy.sh <实例目录> <端口> [test]
+#   例：bash deploy.sh /vol1/1000/easybackup-ci/m1 18810 test  临时的验收实例，带 S3、WebDAV 测试端点（deploy/test/compose.yaml）
+#       bash deploy.sh /vol1/1000/easybackup 8810              供用户试用的长期实例
 # 代码包由开发机上的 dev/fn/push.sh 生成，上传到 /vol1/1000/easybackup-ci/easybackup-src.tar.gz。
 # 构建很慢，进展追加到 <实例目录>.status，用 tail 查看，不要让远程命令一直挂着。
 set -uo pipefail
 W="${1:?实例目录}"
 PORT="${2:?端口}"
+WITH_TEST="${3:-}"
 CI=/vol1/1000/easybackup-ci
 S="$W.status"
 export DOCKER_CONFIG=/vol1/1000/.docker
@@ -17,7 +18,9 @@ NAME="easybackup-$(basename "$W")"
 
 : > "$S"
 log() { echo "$(date +%T) $*" >> "$S"; }
-dc() { sg docker -c "cd '$W/src/deploy' && docker compose -p '$NAME' $*"; }
+files="-f compose.yaml -f compose.override.yaml"
+[ "$WITH_TEST" = test ] && files="$files -f test/compose.yaml"
+dc() { sg docker -c "cd '$W/src/deploy' && docker compose -p '$NAME' $files $*"; }
 
 # 每次换成新的代码；数据目录和 .env 在 src 外面，不受影响
 mkdir -p "$W"
