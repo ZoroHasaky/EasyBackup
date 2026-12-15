@@ -34,6 +34,9 @@ if [ ! -f "$W/.env" ]; then
   sed -i "s|^DATA_DIR=.*|DATA_DIR=$W/data|; s|^CACHE_DIR=.*|CACHE_DIR=$W/cache|; s|^RESTORE_DIR=.*|RESTORE_DIR=$W/restore|; \
 s|^EASYBACKUP_HTTP_PORT=.*|EASYBACKUP_HTTP_PORT=$PORT|; s|^GOPROXY=.*|GOPROXY=https://goproxy.cn,direct|" "$W/.env"
 fi
+# fn 连 dl-cdn.alpinelinux.org 经常超时，用阿里云的镜像（旧的 .env 里没有这一项时补上）
+grep -q '^ALPINE_MIRROR=' "$W/.env" || echo 'ALPINE_MIRROR=' >> "$W/.env"
+sed -i 's|^ALPINE_MIRROR=$|ALPINE_MIRROR=mirrors.aliyun.com|' "$W/.env"
 cp "$W/.env" .env
 # 示例源目录：验收时检查初始化向导能列出它们、只读挂载生效
 mkdir -p "$W/data" "$W/cache" "$W/restore" "$W/sources/photos" "$W/sources/documents"

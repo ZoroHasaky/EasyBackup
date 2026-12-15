@@ -30,7 +30,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X easybackup/internal/vers
 # 单独提交，并跑完解析测试和集成测试（docs/02 §3、§4.5）。
 # rclone 从 GitHub 的发布页下载：与 downloads.rclone.org 是同一个文件（SHA-256 相同），fn 上连后者经常中途断开。
 # 下载和解压只用 alpine 自带的 busybox（wget、unzip、bunzip2），不 apk add：Alpine 的软件源在 fn 上时常连不上。
-# 国内构建时可以用 --build-arg ALPINE_MIRROR=mirrors.ustc.edu.cn 换运行阶段 apk 的源
+# 国内构建时可以用 --build-arg ALPINE_MIRROR=mirrors.aliyun.com 换运行阶段 apk 的源
 FROM alpine:3.23 AS engines
 ARG TARGETARCH
 ARG RESTIC_VERSION=0.20.0

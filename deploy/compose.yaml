@@ -9,6 +9,7 @@ services:
       dockerfile: deploy/Dockerfile
       args:
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        ALPINE_MIRROR: ${ALPINE_MIRROR:-}
         VERSION: ${EASYBACKUP_VERSION:-0.0.0-dev}
     container_name: easybackup
     restart: unless-stopped
