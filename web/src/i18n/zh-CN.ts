@@ -389,8 +389,10 @@ export default {
       guideTitle: '接入国内网盘',
       step1: '用 compose 里的 openlist profile 启动 OpenList：docker compose --profile openlist up -d',
       step2: '打开 OpenList 的网页（5244 端口），按安装向导设置管理员，再在“存储”里添加要用的网盘',
-      step3: '在“用户”里给要用的账号打开“WebDAV 读取”“WebDAV 管理”，以及“创建目录或上传”“重命名”“删除”这几项文件权限。只开 WebDAV 管理还不能写入',
-      step4: '回到这里填地址（EasyBackup 和 OpenList 在同一个 compose 里时用默认的 http://openlist:5244/dav）、账号和密码，基础路径填网盘在 OpenList 里的挂载路径，例如“百度网盘/backup”',
+      step3:
+        '在“用户”里给要用的账号打开“WebDAV 读取”“WebDAV 管理”，以及“创建目录或上传”“重命名”“删除”这几项文件权限。只开 WebDAV 管理还不能写入',
+      step4:
+        '回到这里填地址（EasyBackup 和 OpenList 在同一个 compose 里时用默认的 http://openlist:5244/dav）、账号和密码，基础路径填网盘在 OpenList 里的挂载路径，例如“百度网盘/backup”',
       note: '网盘的接口多数不是官方开放的，有限流和风控。这个类型默认用 2 个连接、64 MiB 的包，建议同时备份到一个对象存储，不要只放在网盘里。',
     },
     rclone: {
@@ -401,10 +403,13 @@ export default {
       remoteName: '远端名称',
       step4: '把输出的整段内容粘贴到下面。只接受一段；crypt、alias、union 这类包装其他远端的类型不支持',
       providers: '各家云盘',
-      onedrive: 'OneDrive：rclone config 里选 onedrive，client_id 和 client_secret 留空，浏览器里登录微软账号授权，再选个人版或商业版的驱动器',
-      drive: 'Google Drive：选 drive，scope 选 1（完整访问），浏览器里登录 Google 账号授权。建议按 rclone 文档申请自己的 client_id，共用的有速率限制',
+      onedrive:
+        'OneDrive：rclone config 里选 onedrive，client_id 和 client_secret 留空，浏览器里登录微软账号授权，再选个人版或商业版的驱动器',
+      drive:
+        'Google Drive：选 drive，scope 选 1（完整访问），浏览器里登录 Google 账号授权。建议按 rclone 文档申请自己的 client_id，共用的有速率限制',
       dropbox: 'Dropbox：选 dropbox，client_id 和 client_secret 留空，浏览器里授权',
-      tokenNote: '配置里的令牌会被 rclone 定期刷新，EasyBackup 自动保存新令牌。带令牌的存储同一时间只运行一个操作。授权失效时备份会失败并通知，重新粘贴一次配置即可。',
+      tokenNote:
+        '配置里的令牌会被 rclone 定期刷新，EasyBackup 自动保存新令牌。带令牌的存储同一时间只运行一个操作。授权失效时备份会失败并通知，重新粘贴一次配置即可。',
       config: 'rclone 配置',
       keepConfig: '已保存（{type}），要修改就重新粘贴',
     },
