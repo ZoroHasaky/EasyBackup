@@ -1416,12 +1416,12 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果 */
+        /** @description 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果。响应里两个字段都有 */
         NotifyRule: {
             /** @description 通知哪些渠道。删除渠道后它的 ID 留在这里，发送时跳过 */
             channels: string[];
-            /** @description 通知哪些结果。warning 包含部分成功。新建任务时默认 [warning, failed] */
-            events: ("success" | "warning" | "failed")[];
+            /** @description 通知哪些结果。warning 包含部分成功。请求里不传时是默认值 [warning, failed]，传空数组表示不通知 */
+            events?: ("success" | "warning" | "failed")[];
         };
         Settings: {
             /** @description 实例名，显示在顶栏和通知标题里 */
