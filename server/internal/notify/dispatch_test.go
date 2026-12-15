@@ -146,7 +146,9 @@ func TestDispatcher(t *testing.T) {
 	// 校验失败：没有设置维护通知的渠道时不发；设置后发
 	check := func() {
 		id, err := eng.Enqueue(ctx, engine.Job{Kind: engine.KindCheck, Trigger: engine.TriggerSchedule, RepositoryID: "oss",
-			Op: func(context.Context, *engine.Run) engine.Result { return engine.Result{Err: errors.New("Fatal: repository contains errors")} }})
+			Op: func(context.Context, *engine.Run) engine.Result {
+				return engine.Result{Err: errors.New("Fatal: repository contains errors")}
+			}})
 		if err != nil {
 			t.Fatal(err)
 		}
