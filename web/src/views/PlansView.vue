@@ -221,7 +221,7 @@ const sourceText = (p: Plan) => p.sources.map((s) => `${sourceRoot.value}/${s}`)
             :class="{ off: !p.enabled }"
             :data-test="`plan-${p.id}`"
           >
-            <span class="main">
+            <span class="main c-main">
               <span class="eb-dot" :class="dotClass(p.lastRun?.status ?? '')" />
               <span class="text">
                 <RouterLink
@@ -233,17 +233,17 @@ const sourceText = (p: Plan) => p.sources.map((s) => `${sourceRoot.value}/${s}`)
                 <span class="eb-muted eb-mono sub" :title="sourceText(p)">{{ sourceText(p) }}</span>
               </span>
             </span>
-            <span class="pills">
+            <span class="pills c-targets">
               <span v-for="tg in p.targets" :key="tg.repositoryId" class="eb-pill">
                 <AppIcon :name="repoType(tg.repositoryId) === 's3' ? 'cloud' : 'folder'" :size="16" />
                 {{ tg.repositoryName }}
               </span>
             </span>
-            <span class="text">
+            <span class="text c-sched">
               <span>{{ scheduleLines(p)[0] }}</span>
               <span class="eb-muted sub">{{ scheduleLines(p)[1] }}</span>
             </span>
-            <span>
+            <span class="c-last">
               <span
                 v-if="p.lastRun"
                 class="eb-spill"
@@ -255,7 +255,7 @@ const sourceText = (p: Plan) => p.sources.map((s) => `${sourceRoot.value}/${s}`)
               </span>
               <span v-else class="eb-muted sub">{{ t('plans.never') }}</span>
             </span>
-            <span>
+            <span class="c-switch">
               <NSwitch
                 :value="p.enabled"
                 :data-test="`enabled-${p.id}`"
@@ -428,6 +428,55 @@ const sourceText = (p: Plan) => p.sources.map((s) => `${sourceRoot.value}/${s}`)
   }
   .head {
     justify-content: flex-end;
+  }
+  /* 手机（docs/04 §2.2）：不横向滚动，每个任务分三行：名称和开关；目标；计划、上次运行和操作 */
+  .tr.th {
+    display: none;
+  }
+  .tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'main switch'
+      'targets targets'
+      'sched sched'
+      'last ops';
+    gap: 8px 12px;
+    min-width: 0;
+    padding: 12px 14px;
+  }
+  .tr.off > span:not(:nth-child(5)):not(:last-child) {
+    opacity: 1;
+  }
+  .tr.off .c-main,
+  .tr.off .c-targets,
+  .tr.off .c-sched {
+    opacity: 0.55;
+  }
+  .c-main {
+    grid-area: main;
+  }
+  .c-switch {
+    grid-area: switch;
+  }
+  .c-targets {
+    grid-area: targets;
+    padding-left: 20px;
+  }
+  .c-sched {
+    grid-area: sched;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding-left: 20px;
+    font-size: 13px;
+  }
+  .c-last {
+    grid-area: last;
+    align-self: center;
+    padding-left: 20px;
+  }
+  .ops {
+    grid-area: ops;
   }
 }
 </style>
