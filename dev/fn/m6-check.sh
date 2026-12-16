@@ -108,7 +108,8 @@ used=$(call GET /tokens | jq -r '.[0].lastUsedAt // empty')
 call DELETE "/tokens/$TID" > /dev/null
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$API/overview")
 [ "$code" = 401 ] && ok "token: revoked token rejected (401)" || bad "token: after revoke $code"
-curl -fs "$API/openapi.yaml" | head -1 | grep -q '^openapi: 3.1.0' && ok "api: openapi.yaml served without login" || bad "api: openapi.yaml"
+spec=$(curl -fs "$API/openapi.yaml")
+[[ "$spec" == "openapi: 3.1.0"* ]] && ok "api: openapi.yaml served without login" || bad "api: openapi.yaml"
 
 # ── 3. 安全检查 ───────────────────────────────────────────
 hdr=$(curl -sI "http://127.0.0.1:$PORT/")
@@ -128,10 +129,13 @@ res=$(call POST /plans "{\"name\":\"x\",\"sources\":[\"photos/outside-link\"],\"
 echo "$res" | jq -e '.error.code == "bad_request"' > /dev/null && ok "path: plan source through symlink rejected" || bad "path: plan source: $res"
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -X POST -H 'Content-Type: application/json' -d '{"target":"new"}' "$API/repositories/$RID/snapshots/latest/restore")
 [ "$code" = 400 ] && ok "path: snapshot id 'latest' rejected" || bad "path: restore latest $code"
-# 数据库文件、容器日志里没有明文的密码、密钥和令牌
+# 数据库文件、容器日志里没有明文的密码、密钥和令牌。data 下的文件属主是 root，在容器里搜；
+# 先确认搜得到一个肯定在里面的值（实例名），免得搜索本身出错时误报通过
 d "logs eb-m6" > "$W/container.log" 2>&1
+found() { d "exec eb-m6 grep -raqF -e '$1' /data" || grep -aqF -e "$1" "$W/container.log"; }
+found "M6" && ok "secrets: search works (instance name found)" || bad "secrets: search does not work"
 for secret in "$PASS" "$RPW" eb-test-secret-123 "$TOKEN"; do
-  if grep -aqF -- "$secret" "$W/container.log" || grep -raqF -- "$secret" "$W/data" --exclude-dir=logs; then
+  if found "$secret"; then
     bad "secrets: ${secret:0:6}… found in plain text"
   else
     ok "secrets: ${secret:0:6}… not in the database or the container log"
