@@ -1,0 +1,76 @@
+# EasyBackup 部署文件，随 GitHub Release 发布，不需要源码和 .env。
+# 用法：把本文件放进一个空目录（例如 /volume1/docker/easybackup），按下面的说明修改后执行
+#   docker compose up -d
+# 然后打开 http://<NAS 的地址>:8810 ，按页面提示输入初始化码（docker exec easybackup easybackup setup-code）。
+#
+# 需要修改的地方都标了「可修改」：
+#   1. 要备份的目录：在 volumes 里一行一个，挂到 /sources 下面，末尾的 :ro 表示只读。
+#   2. 程序数据默认在本文件旁边的 ./data。它和每个仓库的恢复凭据一起，是找回备份的全部依据，
+#      不要放进要备份的目录里，也不要只存在一块硬盘上。
+#   3. 时区和端口：一般不用改。
+services:
+  easybackup:
+    image: ghcr.io/zorohasaky/easybackup:latest
+    container_name: easybackup
+    restart: unless-stopped
+    # 留时间给 restic 收到中断信号后释放仓库锁
+    stop_grace_period: 60s
+    ports:
+      # 可修改：冒号左边是网页和接口在 NAS 上的端口
+      - "8810:8810"
+    environment:
+      # 可修改：定时备份按这个时区触发，界面上的时间也按它显示
+      TZ: Asia/Shanghai
+      # 放在 HTTPS 反向代理后面时，填代理的 IP 或网段（例如 172.17.0.0/16）
+      EASYBACKUP_TRUSTED_PROXIES: ""
+      EASYBACKUP_LOG_LEVEL: info
+    volumes:
+      # 可修改：程序数据（数据库、主密钥、运行日志），很小
+      - ./data:/data
+      # restic 的本地缓存，删掉后会自动重建
+      - ./cache:/cache
+      # 可修改：恢复的输出目录
+      - ./restore:/restore
+      # 可修改：要备份的目录，一行一个，只改冒号左边的路径和 /sources/ 后面的名称。例如：
+      # - /volume1/photos:/sources/photos:ro
+      # - /volume1/documents:/sources/documents:ro
+    tmpfs:
+      - /tmp
+      # 运行时生成的 rclone 配置（含凭据），不落盘
+      - /run/easybackup:mode=0700
+    # 以 root 运行才能读取属主各异的源文件；去掉全部 capabilities 后只加回需要的三项：
+    # DAC_OVERRIDE 读写属主各异的文件和目录，CHOWN、FOWNER 恢复时还原属主、权限和时间
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  # 国内网盘（百度网盘、阿里云盘、115、夸克、天翼云盘……）经 OpenList 接入，不用时不会启动。
+  # 启用：docker compose --profile openlist up -d，然后打开 http://<NAS 的地址>:5244 ，按安装向导设置管理员。
+  # 在 OpenList 里挂载网盘、建一个给 EasyBackup 用的用户（要勾上“WebDAV 读取”和“WebDAV 管理”），
+  # 再到 EasyBackup 里添加“国内网盘（OpenList）”存储，地址用默认的 http://openlist:5244/dav
+  openlist:
+    image: openlistteam/openlist:v4.2.10
+    container_name: openlist
+    profiles: [openlist]
+    restart: unless-stopped
+    # 镜像默认以 uid 1001 运行，数据目录要对它可写；用 root 运行省去改目录属主
+    user: "0:0"
+    ports:
+      # 可修改：OpenList 网页的端口
+      - "5244:5244"
+    environment:
+      TZ: Asia/Shanghai
+      UMASK: "022"
+    volumes:
+      # 可修改：OpenList 的配置和数据库
+      - ./openlist:/opt/openlist/data
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

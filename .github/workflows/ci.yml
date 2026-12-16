@@ -1,0 +1,109 @@
+# 每次推送到 main 和每个 PR 运行的检查（docs/05 §11）。发布流水线见 release.yml。
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: 生成代码与接口定义、查询一致
+        working-directory: server
+        run: |
+          go generate ./...
+          git diff --exit-code -- .
+          test -z "$(git status --porcelain -- .)"
+      - name: gofmt
+        working-directory: server
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+        working-directory: server
+      # 集成测试启动真实的 restic、rclone 和 rclone 起的 S3、WebDAV 测试端点（docs/05 §11），版本与镜像一致，校验 SHA-256
+      - name: 下载 restic、rclone，启动测试端点
+        run: |
+          bash dev/get-engines.sh
+          bash dev/endpoints.sh start
+      - run: go test -race -p 1 ./...
+        working-directory: server
+      - name: govulncheck
+        working-directory: server
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      # pnpm 版本取 web/package.json 的 packageManager，和镜像构建（corepack）一致
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: 生成的接口类型与接口定义一致
+        run: |
+          pnpm gen:api
+          git diff --exit-code -- src/api/schema.d.ts
+      - run: pnpm lint
+      # 只检查打包进产品的依赖
+      - name: pnpm audit
+        run: pnpm audit --prod --audit-level moderate
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  image:
+    runs-on: ubuntu-latest
+    needs: [server, web]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      # 两种架构都要能构建（D-04）；只把 amd64 加载到本机做冒烟检查
+      - name: 构建 arm64（不推送）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/arm64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: 构建 amd64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: easybackup:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: 冒烟检查
+        run: bash scripts/smoke-image.sh easybackup:ci 0.0.0-dev
+      # CI 中只报告，发现可修复的高危漏洞时由发布流水线中止发布
+      - name: Trivy 扫描
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: easybackup:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table

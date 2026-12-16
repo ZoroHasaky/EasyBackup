@@ -3,9 +3,12 @@
 #   docker build -f deploy/Dockerfile -t easybackup:local .
 #
 # 三段构建：web 打包前端，server 编译 Go，engines 下载固定版本的 restic、rclone 并校验 SHA-256。
+# 多架构（docs/02 §6、docs/05 M6-1）：docker buildx build --platform linux/amd64,linux/arm64 …
+# 前三段在构建机的架构上运行（--platform=$BUILDPLATFORM），Go 交叉编译、引擎按 TARGETARCH 下载，
+# 只有运行阶段的 apk add 要在目标架构下执行（构建 arm64 时经 QEMU）。
 # 运行阶段只从前面的阶段 COPY，不直接从构建目录 COPY：fnOS 等 NAS 上的文件带 POSIX ACL，会被带进镜像（docs/05 §2.4）。
 
-FROM node:24-alpine AS web
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web
 WORKDIR /src/web
 RUN corepack enable
 COPY web/package.json web/pnpm-lock.yaml ./
@@ -14,7 +17,7 @@ COPY web ./
 # vite 的输出目录是 ../server/internal/webui/dist
 RUN mkdir -p /src/server/internal/webui/dist && pnpm build
 
-FROM golang:1.27-alpine AS server
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS server
 # 国内构建时用 --build-arg GOPROXY=https://goproxy.cn,direct
 ARG GOPROXY=https://proxy.golang.org,direct
 WORKDIR /src/server
@@ -23,7 +26,8 @@ RUN go mod download
 COPY server ./
 COPY --from=web /src/server/internal/webui/dist ./internal/webui/dist
 ARG VERSION=0.0.0-dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X easybackup/internal/version.Version=${VERSION}" \
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -trimpath -ldflags "-s -w -X easybackup/internal/version.Version=${VERSION}" \
     -o /out/easybackup ./cmd/easybackup
 
 # restic、rclone 固定版本。升级时改版本号和下面的 SHA-256（取自官方发布页的 SHA256SUMS），
@@ -31,7 +35,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X easybackup/internal/vers
 # rclone 从 GitHub 的发布页下载：与 downloads.rclone.org 是同一个文件（SHA-256 相同），fn 上连后者经常中途断开。
 # 下载和解压只用 alpine 自带的 busybox（wget、unzip、bunzip2），不 apk add：Alpine 的软件源在 fn 上时常连不上。
 # 国内构建时可以用 --build-arg ALPINE_MIRROR=mirrors.aliyun.com 换运行阶段 apk 的源
-FROM alpine:3.23 AS engines
+FROM --platform=$BUILDPLATFORM alpine:3.23 AS engines
 ARG TARGETARCH
 ARG RESTIC_VERSION=0.20.0
 ARG RCLONE_VERSION=1.76.1

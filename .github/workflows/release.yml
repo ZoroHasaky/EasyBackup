@@ -1,0 +1,204 @@
+# 推送 vX.Y.Z（或 vX.Y.Z-beta.N）标签或手动触发时（docs/05 M6-1）：
+# 1. 构建 amd64 镜像，做冒烟检查、Trivy 高危阻断、生成 SBOM；
+# 2. 构建 amd64、arm64 两种架构的镜像，推送到 GHCR（amd64 与上一步用同一份构建缓存）；
+# 3. 创建（或更新）GitHub Release，附带部署用的 docker-compose.yml、SBOM 和变更日志。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（不含 v 前缀，例如 1.0.0 或 1.0.0-beta.1）"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+      tag: ${{ steps.parse.outputs.tag }}
+      prerelease: ${{ steps.parse.outputs.prerelease }}
+      image: ${{ steps.parse.outputs.image }}
+      image_tags: ${{ steps.parse.outputs.image_tags }}
+    steps:
+      - name: 解析并校验版本号
+        id: parse
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          raw="${INPUT_VERSION:-$GITHUB_REF_NAME}"
+          version="${raw#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::版本号不是有效的 SemVer: $version"
+            exit 1
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/easybackup"
+          # 正式版：X.Y.Z、X.Y、X、latest；预发布版：X.Y.Z-beta.N、beta
+          if [[ "$version" == *-* ]]; then
+            prerelease=true
+            image_tags="$image:$version,$image:beta"
+          else
+            prerelease=false
+            IFS=. read -r major minor _ <<< "$version"
+            image_tags="$image:$version,$image:$major.$minor,$image:$major,$image:latest"
+          fi
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "prerelease=$prerelease"
+            echo "image=$image"
+            echo "image_tags=$image_tags"
+          } >> "$GITHUB_OUTPUT"
+
+  image:
+    runs-on: ubuntu-latest
+    needs: meta
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: 构建 amd64 镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64
+          build-args: VERSION=${{ needs.meta.outputs.version }}
+          load: true
+          tags: easybackup:release
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: 冒烟检查
+        run: bash scripts/smoke-image.sh easybackup:release "${{ needs.meta.outputs.version }}"
+      # 发现可修复的高危漏洞时中止发布
+      - name: Trivy 扫描
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: easybackup:release
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: 生成 SBOM
+        uses: anchore/sbom-action@v0.24.4
+        with:
+          image: easybackup:release
+          format: spdx-json
+          output-file: easybackup-${{ needs.meta.outputs.version }}-sbom.spdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: easybackup-${{ needs.meta.outputs.version }}-sbom.spdx.json
+          retention-days: 30
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: 构建两种架构并推送到 GHCR
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.meta.outputs.version }}
+          push: true
+          tags: ${{ needs.meta.outputs.image_tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          labels: |
+            org.opencontainers.image.title=EasyBackup
+            org.opencontainers.image.description=面向家庭 NAS 的自托管备份（restic + rclone）
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  release:
+    runs-on: ubuntu-latest
+    needs: [meta, image]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/release-assets
+      - name: 准备发布说明与附件
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          IMAGE: ${{ needs.meta.outputs.image }}
+          IMAGE_TAGS: ${{ needs.meta.outputs.image_tags }}
+          IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # 部署用的 docker-compose.yml：镜像固定为本次发布的版本和本仓库所有者的 GHCR
+          compose="$RUNNER_TEMP/release-assets/docker-compose.yml"
+          sed -E "s|image: ghcr\.io/[^/]+/easybackup:latest|image: ${IMAGE}:${VERSION}|" deploy/release/docker-compose.yml > "$compose"
+          grep -qF "image: ${IMAGE}:${VERSION}" "$compose"
+          (cd "$RUNNER_TEMP/release-assets" && docker compose -f docker-compose.yml config -q)
+
+          notes=$(awk -v prefix="## [$VERSION]" '
+            index($0, prefix) == 1 { found=1; next }
+            found && (index($0, "## [") == 1 || substr($0, 1, 1) == "[") { exit }
+            found { lines[++n] = $0 }
+            END {
+              s = 1; while (s <= n && lines[s] == "") s++
+              e = n; while (e >= s && lines[e] == "") e--
+              for (i = s; i <= e; i++) print lines[i]
+            }
+          ' CHANGELOG.md)
+
+          {
+            if [ -n "$notes" ]; then
+              printf '%s\n\n' "$notes"
+            fi
+            echo "### 发布产物"
+            echo ""
+            echo "**Docker 镜像（GHCR，amd64 和 arm64）**"
+            echo '```sh'
+            echo "docker pull ${IMAGE}:${VERSION}"
+            echo '```'
+            echo "- 标签：$(for t in ${IMAGE_TAGS//,/ }; do printf '`%s` ' "$t"; done)"
+            if [ -n "$IMAGE_DIGEST" ]; then
+              echo "- Digest：\`${IMAGE_DIGEST}\`"
+            fi
+            echo ""
+            echo "**部署文件**"
+            echo "- \`docker-compose.yml\`：放进一个空目录，按文件中的说明修改目录后执行 \`docker compose up -d\`"
+            echo ""
+            echo "**SBOM**"
+            echo "- \`easybackup-${VERSION}-sbom.spdx.json\`（SPDX JSON）"
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "EasyBackup $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release upload "$TAG" --clobber "$RUNNER_TEMP/release-assets/"*
+          else
+            args=(--title "EasyBackup $TAG" --notes-file "$RUNNER_TEMP/notes.md")
+            if [ "$PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+            fi
+            if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+              args+=(--target "$GITHUB_SHA")
+            fi
+            gh release create "$TAG" "${args[@]}" "$RUNNER_TEMP/release-assets/"*
+          fi
