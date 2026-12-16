@@ -29,8 +29,16 @@ export function errorMessage(e: ApiError, t: Translate, te: HasKey): string {
       return t('errors.storage_in_use', { repositories: Number(details.repositories) || 0 })
     case 'repository_in_use':
       return t('errors.repository_in_use', { plans: Number(details.plans) || 0 })
-    case 'repository_unreachable':
-      return t('errors.repository_unreachable', { message: String(details.message ?? '') })
+    case 'repository_unreachable': {
+      const msg = t('errors.repository_unreachable', { message: String(details.message ?? '') })
+      // 服务端认出了原因（例如 WebDAV 返回 403）时，在 restic 的报错后面附上说明
+      const hint = `errors.unreachableHint.${String(details.hint ?? '')}`
+      return details.hint && te(hint)
+        ? `${msg}
+
+${t(hint)}`
+        : msg
+    }
   }
   const key = `errors.${e.code}`
   return te(key) ? t(key) : t('errors.unknown')

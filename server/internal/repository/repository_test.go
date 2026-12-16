@@ -270,3 +270,20 @@ func stockRestic(t *testing.T, kit string, st *storage.Storage, path, pw string)
 		t.Fatalf("stock restic: %v\n%s", err, out)
 	}
 }
+
+func TestUnreachableHint(t *testing.T) {
+	s := &Service{}
+	err := errors.New("Fatal: create repository at rclone:eb:quark/x failed: rclone: ERROR : Create repo failed to Mkdir: 403 Forbidden")
+	for typ, want := range map[string]any{storage.TypeOpenList: "openlist_forbidden", storage.TypeWebDAV: "webdav_forbidden", storage.TypeS3: nil} {
+		var e *apierr.Error
+		errors.As(s.unreachable(&storage.Storage{Type: typ}, err), &e)
+		if e.Code != "repository_unreachable" || e.Details["hint"] != want || e.Details["message"] == "" {
+			t.Errorf("%s: %+v", typ, e)
+		}
+	}
+	var e *apierr.Error
+	errors.As(s.unreachable(&storage.Storage{Type: storage.TypeOpenList}, errors.New("connection refused")), &e)
+	if _, ok := e.Details["hint"]; ok {
+		t.Errorf("hint without 403: %+v", e)
+	}
+}

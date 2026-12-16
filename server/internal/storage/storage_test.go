@@ -64,6 +64,10 @@ func TestNormalize(t *testing.T) {
 	if got := RepoURL(dav, "photos"); got != "rclone:eb:photos" {
 		t.Fatalf("url %q", got)
 	}
+	// OpenList 的根目录不能建目录，基础路径必填
+	if err := (&Storage{Name: "ol", Type: TypeOpenList, BasePath: " / "}).normalize(); field(err) != "basePath" {
+		t.Fatalf("openlist without base path: %v", err)
+	}
 	ol := &Storage{Name: "ol", Type: TypeOpenList, BasePath: "百度网盘/backup"}
 	if err := ol.normalize(); err != nil || ol.Config.URL != "http://openlist:5244/dav" || ol.Config.Vendor != "other" {
 		t.Fatalf("openlist %+v %v", ol, err)

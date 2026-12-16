@@ -153,6 +153,10 @@ func (s *Storage) normalize() error {
 			}
 			// OpenList 是 webdav 的预设，厂商类型固定为 other（docs/03 §2.1）
 			c.Vendor = "other"
+			// OpenList 的根目录是虚拟的，只列出各个挂载点，不能在下面建目录：仓库必须放在某个挂载点下面
+			if s.BasePath == "" {
+				return invalid("basePath", "base path is required for OpenList: the mount path in OpenList, for example quark/backup")
+			}
 		}
 		u, err := url.Parse(strings.TrimSpace(c.URL))
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {

@@ -371,7 +371,9 @@ const secretPlaceholder = computed(() => (editing.value ? t('storages.keepSecret
         <NFormItem :label="t('storages.basePath')">
           <NInput
             v-model:value="form.basePath"
-            :placeholder="t('storages.basePathHelp')"
+            :placeholder="
+              type === 'openlist' ? t('storages.openlist.basePathHelp') : t('storages.basePathHelp')
+            "
             data-test="base-path"
             :status="fieldError('basePath')"
           />

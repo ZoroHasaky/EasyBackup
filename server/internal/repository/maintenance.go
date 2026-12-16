@@ -328,7 +328,7 @@ func (s *Service) check(ctx context.Context, run *engine.Run, id string) engine.
 func (s *Service) Unlock(ctx context.Context, id string) error {
 	return s.withRepoLock(ctx, id, func(c *Conn) error {
 		if err := c.Session.Repo.Unlock(ctx); err != nil {
-			return ErrUnreachable.WithDetails(map[string]any{"message": s.redact(err.Error())})
+			return s.unreachable(c.Storage, err)
 		}
 		s.log.Info("stale repository locks removed", "repository", c.Repo.Name)
 		return nil

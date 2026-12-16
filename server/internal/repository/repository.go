@@ -351,13 +351,13 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Repo, bool, e
 	case restic.ExitCode(err) == restic.ExitNoRepo:
 		// 仓库格式用 restic 当前的默认版本（v2，支持压缩）
 		if _, err := sess.Repo.Init(ctx2); err != nil {
-			return nil, false, ErrUnreachable.WithDetails(map[string]any{"message": s.redact(err.Error())})
+			return nil, false, s.unreachable(st, err)
 		}
 		created = true
 	case restic.ExitCode(err) == restic.ExitWrongPass:
 		return nil, false, ErrWrongPassword
 	default:
-		return nil, false, ErrUnreachable.WithDetails(map[string]any{"message": s.redact(err.Error())})
+		return nil, false, s.unreachable(st, err)
 	}
 	resticID := s.readResticID(ctx2, sess)
 
@@ -403,6 +403,21 @@ func (s *Service) redact(msg string) string {
 		return logging.Redact(msg)
 	}
 	return s.sec.Redact(msg)
+}
+
+// unreachable 包装连不上仓库的错误。经 rclone 访问 WebDAV、OpenList 时，403 多半是账号没有写权限，
+// 或者路径不在 OpenList 的挂载点下面，details.hint 给出这个提示，界面显示在报错下面。
+func (s *Service) unreachable(st *storage.Storage, err error) error {
+	details := map[string]any{"message": s.redact(err.Error())}
+	if st != nil && strings.Contains(err.Error(), "403 Forbidden") {
+		switch st.Type {
+		case storage.TypeOpenList:
+			details["hint"] = "openlist_forbidden"
+		case storage.TypeWebDAV, storage.TypeRclone:
+			details["hint"] = "webdav_forbidden"
+		}
+	}
+	return ErrUnreachable.WithDetails(details)
 }
 
 // UpdateRequest 是修改仓库的参数：名称、选项、维护计划。存储和路径不能改（改了就是另一个仓库）。

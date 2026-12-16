@@ -232,7 +232,7 @@ func (s *Service) SetPinned(ctx context.Context, repoID, snapshotID string, pinn
 	err := s.withRepoLock(ctx, repoID, func(c *Conn) error {
 		id, err := c.Session.Repo.Tag(ctx, snapshotID, restic.TagKeep, pinned)
 		if err != nil {
-			return ErrUnreachable.WithDetails(map[string]any{"message": s.redact(err.Error())})
+			return s.unreachable(c.Storage, err)
 		}
 		newID = id
 		return s.RefreshSnapshots(ctx, c)
@@ -256,7 +256,7 @@ func (s *Service) DeleteSnapshot(ctx context.Context, repoID, snapshotID string)
 	}
 	err := s.withRepoLock(ctx, repoID, func(c *Conn) error {
 		if err := c.Session.Repo.Forget(ctx, []string{snapshotID}, false); err != nil {
-			return ErrUnreachable.WithDetails(map[string]any{"message": s.redact(err.Error())})
+			return s.unreachable(c.Storage, err)
 		}
 		return s.RefreshSnapshots(ctx, c)
 	})

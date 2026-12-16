@@ -387,12 +387,13 @@ export default {
     },
     openlist: {
       guideTitle: '接入国内网盘',
+      basePathHelp: '必填：挂载路径加目录，例如 quark/backup',
       step1: '用 compose 里的 openlist profile 启动 OpenList：docker compose --profile openlist up -d',
       step2: '打开 OpenList 的网页（5244 端口），按安装向导设置管理员，再在“存储”里添加要用的网盘',
       step3:
-        '在“用户”里给要用的账号打开“WebDAV 读取”“WebDAV 管理”，以及“创建目录或上传”“重命名”“删除”这几项文件权限。只开 WebDAV 管理还不能写入',
+        '在“用户”里编辑要用的账号（管理员账号也一样），打开“WebDAV 读取”“WebDAV 管理”，以及“创建目录或上传”“重命名”“删除”。管理员账号默认没有打开“WebDAV 管理”，只能读不能写',
       step4:
-        '回到这里填地址（EasyBackup 和 OpenList 在同一个 compose 里时用默认的 http://openlist:5244/dav）、账号和密码，基础路径填网盘在 OpenList 里的挂载路径，例如“百度网盘/backup”',
+        '回到这里填地址（EasyBackup 和 OpenList 在同一个 compose 里时用默认的 http://openlist:5244/dav）、账号和密码。基础路径必须填，以网盘在 OpenList 里的挂载路径开头，例如“quark/backup”：OpenList 的根目录只列出挂载点，不能在下面建目录',
       note: '网盘的接口多数不是官方开放的，有限流和风控。这个类型默认用 2 个连接、64 MiB 的包，建议同时备份到一个对象存储，不要只放在网盘里。',
     },
     rclone: {
@@ -811,6 +812,12 @@ export default {
     repository_path_taken: '这个存储路径已经添加过了',
     repository_wrong_password: '这个路径下已经有仓库，但密码不对',
     repository_unreachable: '连不上仓库：{message}',
+    unreachableHint: {
+      openlist_forbidden:
+        'OpenList 拒绝了写入（403）。请检查：这个账号在 OpenList 的“用户”里是否打开了“WebDAV 管理”（管理员账号默认也没有打开），以及“创建目录或上传”“重命名”“删除”；基础路径是否以一个挂载路径开头，例如 quark/backup。',
+      webdav_forbidden:
+        'WebDAV 服务拒绝了写入（403）。请检查这个账号是否有写入权限，以及基础路径是否是可以写入的目录。',
+    },
     repository_in_use: '还有 {plans} 个备份任务在用这个仓库，先在任务里去掉它',
     repository_busy: '这个仓库正在运行别的操作，等它结束后再试',
     maintenance_running: '这个操作已经在排队或运行了',

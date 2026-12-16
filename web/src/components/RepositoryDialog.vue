@@ -434,6 +434,8 @@ function close() {
 }
 .error {
   margin-top: 14px;
+  /* 连不上仓库时，restic 的报错和原因说明分段显示 */
+  white-space: pre-line;
 }
 .footer {
   display: flex;
