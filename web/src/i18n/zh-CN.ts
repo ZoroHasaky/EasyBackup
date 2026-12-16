@@ -393,7 +393,7 @@ export default {
       step3:
         '在“用户”里编辑要用的账号（管理员账号也一样），打开“WebDAV 读取”“WebDAV 管理”，以及“创建目录或上传”“重命名”“删除”。管理员账号默认没有打开“WebDAV 管理”，只能读不能写',
       step4:
-        '回到这里填地址（EasyBackup 和 OpenList 在同一个 compose 里时用默认的 http://openlist:5244/dav）、账号和密码。基础路径必须填，以网盘在 OpenList 里的挂载路径开头，例如“quark/backup”：OpenList 的根目录只列出挂载点，不能在下面建目录',
+        '回到这里填地址（EasyBackup 和 OpenList 在同一个 compose 里时用默认的 http://openlist:5244/dav）、账号和密码。基础路径必须填，以网盘在 OpenList 里的挂载路径开头，例如“quark/backup”：OpenList 的根目录只列出挂载点，不能在下面建目录。如果在 OpenList 里给这个用户设置了基本路径（例如 /quark），这里的路径相对它填，例如“backup”',
       note: '网盘的接口多数不是官方开放的，有限流和风控。这个类型默认用 2 个连接、64 MiB 的包，建议同时备份到一个对象存储，不要只放在网盘里。',
     },
     rclone: {
