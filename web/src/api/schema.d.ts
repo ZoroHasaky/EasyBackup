@@ -1033,6 +1033,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * API 令牌列表
+         * @description 按生成时间排序。只有令牌的前几个字符，令牌本身只在生成时返回一次。
+         */
+        get: operations["listApiTokens"];
+        put?: never;
+        /**
+         * 生成 API 令牌
+         * @description 名称 1～64 个字符，不能重复（409 token_name_taken）；最多 20 个（409 too_many_tokens）。
+         *     响应里的 token 只出现这一次，服务端只保存它的哈希。只能用会话 Cookie 调用。
+         */
+        post: operations["createApiToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 吊销 API 令牌
+         * @description 立即生效。只能用会话 Cookie 调用。
+         */
+        delete: operations["deleteApiToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1687,6 +1734,30 @@ export interface components {
              * @description 所在文件系统的可用空间，读不到时是 -1
              */
             free: number;
+        };
+        ApiToken: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * @description 令牌的前 10 个字符，用来辨认是哪一个
+             * @example ebk_AbC123
+             */
+            prefix: string;
+            /**
+             * Format: int64
+             * @description UTC 毫秒时间戳
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description 最后一次使用的时间（最多每 5 分钟更新一次）；没用过时没有这个字段
+             */
+            lastUsedAt?: number;
+        };
+        NewApiToken: components["schemas"]["ApiToken"] & {
+            /** @description 令牌本身，只在这里出现一次 */
+            token: string;
         };
         User: {
             /** Format: uuid */
@@ -3172,6 +3243,75 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SystemStatus"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listApiTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全部令牌 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiToken"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createApiToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 新令牌 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewApiToken"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteApiToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已吊销 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

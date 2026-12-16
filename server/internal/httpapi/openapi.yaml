@@ -1,0 +1,2431 @@
+openapi: 3.1.0
+info:
+  title: EasyBackup API
+  version: 0.1.0
+  summary: EasyBackup 服务端接口。唯一的接口定义，服务端和 Web 客户端的代码都由它生成（docs/03 §12）。
+  description: |
+    约定（docs/03 §12）：
+    - 敏感字段只写不读：密码、密钥、令牌不出现在任何响应里，响应只带“已设置”的标记。
+    - 错误统一用 ErrorResponse，客户端按 code 显示本地化文案。
+    - 耗时操作只负责放进队列，立即返回运行记录的 ID，进度从 `GET /events` 的实时推送里取。
+
+    认证（docs/03 §9）：登录后服务端写入 HttpOnly、SameSite=Strict 的 Cookie `easybackup_session`。
+    不开放 CORS；修改类请求（POST、PUT、PATCH、DELETE）必须带 `Content-Type: application/json`，否则返回 415。
+
+    尚未初始化时，除 `GET /system/info` 和 `/setup` 下的接口外都返回 503 `setup_required`。
+
+    API 令牌（docs/03 §9）：脚本可以不登录，在请求头里带 `Authorization: Bearer ebk_…` 调用接口，权限与管理员相同，
+    只是不能管理令牌、修改密码和注销（返回 403 forbidden）。令牌在系统页生成，只显示一次。
+    带了 Authorization 头时只按令牌认证，不看 Cookie；令牌无效返回 401 unauthorized。
+servers:
+  - url: /api/v1
+tags:
+  - name: system
+    description: 系统信息与设置
+  - name: setup
+    description: 初始化
+  - name: auth
+    description: 登录、会话和当前用户
+  - name: storages
+    description: 存储（docs/03 §2）
+  - name: repositories
+    description: 仓库（docs/03 §3）
+  - name: plans
+    description: 备份任务（docs/03 §4）
+  - name: snapshots
+    description: 快照（docs/03 §4.3、§4.4）
+  - name: runs
+    description: 运行记录（docs/03 §11）
+  - name: notify
+    description: 通知（docs/03 §10）
+  - name: events
+    description: |
+      实时推送（SSE）。事件：run.updated（状态变化，data 是 Run）、run.progress（进度，每秒最多一次）、
+      repository.updated、alert.updated。由服务端手写 handler，不经过代码生成。
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+paths:
+  /system/info:
+    get:
+      tags: [system]
+      operationId: getSystemInfo
+      summary: 服务器基本信息
+      description: 无需登录。Web 据此判断是否已初始化。
+      security: []
+      responses:
+        "200":
+          description: 服务器信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemInfo"
+        default:
+          $ref: "#/components/responses/Error"
+  /setup/status:
+    get:
+      tags: [setup]
+      operationId: getSetupStatus
+      summary: 初始化向导需要的信息
+      description: 无需登录，只在尚未初始化时有内容。已初始化时只返回 setupRequired=false。
+      security: []
+      responses:
+        "200":
+          description: 初始化状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupStatus"
+        default:
+          $ref: "#/components/responses/Error"
+  /setup/verify-code:
+    post:
+      tags: [setup]
+      operationId: verifySetupCode
+      summary: 校验初始化码
+      description: |
+        初始化向导的第一步。输错计入次数，连续输错 10 次后初始化码作废，返回 403 setup_code_locked，
+        重启容器生成新的。输错时返回 400 setup_code_invalid，details.remainingAttempts 是剩余次数。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupCodeInput"
+      responses:
+        "204":
+          description: 初始化码正确
+        default:
+          $ref: "#/components/responses/Error"
+  /setup:
+    post:
+      tags: [setup]
+      operationId: setup
+      summary: 完成初始化
+      description: |
+        校验初始化码，创建管理员，保存实例名，并直接登录（写入会话 Cookie）。已初始化时返回 409 already_setup。
+        用户名不合法返回 invalid_username；密码太弱返回 weak_password，details.reason 是
+        too_short、too_long、common、same_as_username 之一。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupInput"
+      responses:
+        "200":
+          description: 初始化完成，已登录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: 登录
+      description: |
+        成功后写入会话 Cookie。用户名或密码错误返回 401 invalid_credentials；连续失败后逐步延迟，
+        15 分钟内失败 10 次锁定 15 分钟，返回 429 rate_limited，details.retryAfterSeconds 是剩余秒数。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginInput"
+      responses:
+        "200":
+          description: 已登录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Error"
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: 退出登录
+      responses:
+        "204":
+          description: 已退出，会话 Cookie 已清除
+        default:
+          $ref: "#/components/responses/Error"
+  /me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: 当前用户
+      description: 未登录时返回 401 unauthorized，Web 据此判断登录状态。
+      responses:
+        "200":
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Error"
+  /me/password:
+    put:
+      tags: [auth]
+      operationId: changePassword
+      summary: 修改密码
+      description: |
+        原密码错误返回 400 wrong_password（计入登录限速）；新密码太弱返回 weak_password。
+        修改后其他会话全部注销，当前会话保留。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordInput"
+      responses:
+        "204":
+          description: 已修改
+        default:
+          $ref: "#/components/responses/Error"
+  /storages:
+    get:
+      tags: [storages]
+      operationId: listStorages
+      summary: 存储列表
+      responses:
+        "200":
+          description: 全部存储，按名称排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Storage"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [storages]
+      operationId: createStorage
+      summary: 新建存储
+      description: |
+        字段不合法时返回 bad_request，details.field 是字段名。名称重复返回 409 storage_name_taken。
+        保存前不自动测试连接，由界面先调用 POST /storages/test。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageInput"
+      responses:
+        "201":
+          description: 新建的存储
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Storage"
+        default:
+          $ref: "#/components/responses/Error"
+  /storages/test:
+    post:
+      tags: [storages]
+      operationId: testStorageInput
+      summary: 用表单内容测试连接，不保存
+      description: |
+        对存储下一个随机的探测路径执行 restic cat config（docs/03 §2.4），最长 30 秒。
+        修改已有存储时传 storageId，没有填的密钥、密码用原值补上。字段不合法时返回 bad_request。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageTestInput"
+      responses:
+        "200":
+          description: 测试结果。连接失败也是 200，ok 为 false，原因在 message 里
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /storages/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [storages]
+      operationId: getStorage
+      summary: 存储详情
+      responses:
+        "200":
+          description: 存储
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Storage"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [storages]
+      operationId: updateStorage
+      summary: 修改存储
+      description: 类型不能改。密钥、密码、rclone 配置不传或传空串表示保持原值。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageInput"
+      responses:
+        "200":
+          description: 修改后的存储
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Storage"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [storages]
+      operationId: deleteStorage
+      summary: 删除存储
+      description: 还有仓库使用它时返回 409 storage_in_use，details.repositories 是仓库数。不动远端的数据。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /storages/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [storages]
+      operationId: testStorage
+      summary: 测试已保存的存储
+      responses:
+        "200":
+          description: 测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: 运行记录
+      description: 按排队时间倒序。用 before 翻页：传上一页最后一条的 queuedAt。
+      parameters:
+        - name: kind
+          in: query
+          schema:
+            $ref: "#/components/schemas/RunKind"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/RunStatus"
+        - name: repositoryId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: planId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: before
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 运行记录
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /runs/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [runs]
+      operationId: getRun
+      summary: 运行详情
+      responses:
+        "200":
+          description: 运行记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /runs/{id}/log:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [runs]
+      operationId: getRunLog
+      summary: 运行日志
+      description: |
+        纯文本，restic 的错误输出和各步骤的起止，已经过凭据脱敏。offset 是从第几个字节开始读，
+        运行中的日志用它增量读取；响应头 X-Log-Size 是文件当前的大小。日志还没有生成时返回空。
+      parameters:
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: 日志内容
+          headers:
+            X-Log-Size:
+              schema:
+                type: integer
+                format: int64
+          content:
+            text/plain:
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /runs/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [runs]
+      operationId: cancelRun
+      summary: 取消运行
+      description: 排队中的直接记为已取消；运行中的通知 restic 停止，结束后记为已取消。已经结束的返回 409 conflict。
+      responses:
+        "202":
+          description: 已请求取消
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories:
+    get:
+      tags: [repositories]
+      operationId: listRepositories
+      summary: 仓库列表
+      responses:
+        "200":
+          description: 全部仓库，按名称排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Repository"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [repositories]
+      operationId: createRepository
+      summary: 新建仓库（初始化或连接已有的仓库）
+      description: |
+        先执行 restic cat config（docs/03 §3.1）：路径下没有仓库时初始化（created 为 true）；已有仓库且密码正确时连接。
+        已有仓库但密码不对返回 400 repository_wrong_password；连不上返回 502 repository_unreachable，
+        details.message 是 restic 的报错。名称重复 409 repository_name_taken，同一个存储路径已添加过 409 repository_path_taken。
+        selftest 为 true（默认）时同时把自检放进队列，selftestRunId 是那次运行的 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepositoryCreateInput"
+      responses:
+        "201":
+          description: 新建的仓库
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoryCreated"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/probe:
+    post:
+      tags: [repositories]
+      operationId: probeRepository
+      summary: 检查一个存储路径下有没有仓库
+      description: 同步执行，最长 30 秒。连不上也是 200，state 为 error，原因在 message 里。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepositoryProbeInput"
+      responses:
+        "200":
+          description: 检查结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoryProbe"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/password:
+    get:
+      tags: [repositories]
+      operationId: generateRepositoryPassword
+      summary: 生成一个仓库密码
+      description: 32 个随机字符（docs/03 §3.1）。不保存，新建仓库时由界面填进表单。
+      responses:
+        "200":
+          description: 密码
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [password]
+                properties:
+                  password:
+                    type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [repositories]
+      operationId: getRepository
+      summary: 仓库详情
+      responses:
+        "200":
+          description: 仓库
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Repository"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [repositories]
+      operationId: updateRepository
+      summary: 修改仓库的名称、选项和维护计划
+      description: 存储、路径和密码不能改。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepositoryUpdateInput"
+      responses:
+        "200":
+          description: 修改后的仓库
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Repository"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [repositories]
+      operationId: deleteRepository
+      summary: 删除仓库
+      description: 只删除 EasyBackup 里的记录和本地缓存，不动远端的数据（docs/03 §3.5）。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/selftest:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: selftestRepository
+      summary: 自检
+      description: 放进队列，立即返回运行记录。备份一个 1 MiB 的随机文件、恢复后比对、删除（docs/03 §3.3）。
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/refresh:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: refreshRepository
+      summary: 刷新仓库统计
+      description: 在后台执行 restic stats，完成后推送 repository.updated。
+      responses:
+        "202":
+          description: 已开始
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/prune:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: pruneRepository
+      summary: 清理
+      description: restic prune，回收已删除快照占用的空间（docs/03 §7）。放进队列，立即返回运行记录。已经在排队或运行时 409 maintenance_running。
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/check:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: checkRepository
+      summary: 校验
+      description: restic check，仓库设置了读取比例时加 --read-data-subset。放进队列，立即返回运行记录。结果记在仓库的 lastCheckStatus 上。
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/unlock:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: unlockRepository
+      summary: 解锁
+      description: restic unlock，只清除过期的锁，不清除还在使用的锁。同步执行；仓库正在运行别的操作时 409 repository_busy。
+      responses:
+        "204":
+          description: 已清除过期的锁
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots/{sid}/restore:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/SnapshotId"
+    get:
+      tags: [snapshots]
+      operationId: prepareRestore
+      summary: 恢复前的信息
+      description: 快照的大小、恢复到新目录时的路径、目标所在卷的可用空间、源目录是否可写（docs/03 §6）。
+      responses:
+        "200":
+          description: 恢复对话框要显示的内容
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestorePlan"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [snapshots]
+      operationId: restoreSnapshot
+      summary: 恢复
+      description: |
+        放进队列，排在最前面，立即返回运行记录（docs/03 §5.2、§6）。target 只能是 new（/restore 下的新目录）
+        或 original（原位置，覆盖现有文件；源目录只读挂载时 409 sources_read_only）。服务端决定实际路径。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreInput"
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/recovery-kit:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [repositories]
+      operationId: getRecoveryKit
+      summary: 下载恢复凭据
+      description: |
+        要再输一次管理员密码（docs/03 §9），输错返回 400 wrong_password，计入登录限速。
+        内容是纯文本：仓库地址和密码、存储连接信息、用原版 restic 恢复的命令（docs/03 §3.4）。服务端不保留副本。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  maxLength: 256
+                  description: 管理员密码
+      responses:
+        "200":
+          description: 恢复凭据
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/plain:
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /fs:
+    get:
+      tags: [system]
+      operationId: listDirectory
+      summary: 浏览源目录或恢复目录下的子目录
+      description: |
+        只列出目录。path 是相对于根目录的路径，空表示根目录本身。路径先规范化，再确认它在根目录内；
+        指向根目录之外的符号链接不列出，也不能进入（docs/03 §12）。
+      parameters:
+        - name: root
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [sources, restore]
+        - name: path
+          in: query
+          schema:
+            type: string
+            maxLength: 1024
+            default: ""
+      responses:
+        "200":
+          description: 子目录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirListing"
+        default:
+          $ref: "#/components/responses/Error"
+  /schedule/preview:
+    get:
+      tags: [plans]
+      operationId: previewSchedule
+      summary: cron 表达式接下来几次运行的时刻
+      description: 5 段 cron 表达式，按容器的时区（TZ）计算。表达式不对时返回 400，field 是 cron。
+      parameters:
+        - name: cron
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 128
+        - name: count
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10
+            default: 3
+      responses:
+        "200":
+          description: 接下来的运行时刻
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchedulePreview"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans:
+    get:
+      tags: [plans]
+      operationId: listPlans
+      summary: 备份任务列表
+      responses:
+        "200":
+          description: 全部任务，按名称排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [plans]
+      operationId: createPlan
+      summary: 新建备份任务
+      description: 名称重复 409 plan_name_taken。字段不对时 400，details.field 是出错的字段。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlanInput"
+      responses:
+        "201":
+          description: 新建的任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [plans]
+      operationId: getPlan
+      summary: 任务详情
+      responses:
+        "200":
+          description: 任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [plans]
+      operationId: updatePlan
+      summary: 修改任务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlanInput"
+      responses:
+        "200":
+          description: 修改后的任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [plans]
+      operationId: deletePlan
+      summary: 删除任务
+      description: 仓库里已有的快照不删除，在仓库详情里照常显示。任务正在运行时返回 409 plan_running。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/enabled:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [plans]
+      operationId: setPlanEnabled
+      summary: 启用或停用任务
+      description: 停用后计划不再触发，仍然可以手动运行。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: 修改后的任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/run:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [plans]
+      operationId: runPlan
+      summary: 立即运行
+      description: |
+        每个目标放进队列一条运行记录，用同一个 groupId 关联（docs/03 §4.2）。这个任务已经在排队或运行时
+        返回 409 plan_running。
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanRunStarted"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [plans]
+      operationId: cancelPlan
+      summary: 取消任务正在进行的这次运行
+      description: 这次运行里排队中的目标直接记为已取消，运行中的通知 restic 停止。没有在排队或运行时返回 409 conflict。
+      responses:
+        "202":
+          description: 已请求取消
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/snapshots:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [snapshots]
+      operationId: listPlanSnapshots
+      summary: 任务的快照（各目标的都在，用 repositoryId 区分）
+      description: 来自快照缓存（docs/03 §4.4），按时间倒序。
+      responses:
+        "200":
+          description: 快照
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [snapshots]
+      operationId: listRepositorySnapshots
+      summary: 仓库里的全部快照
+      description: 来自快照缓存，包括不属于任何任务的。刷新用 POST /repositories/{id}/refresh。
+      responses:
+        "200":
+          description: 快照
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots/{sid}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/SnapshotId"
+    delete:
+      tags: [snapshots]
+      operationId: deleteSnapshot
+      summary: 删除快照
+      description: |
+        restic forget，只删除快照记录，空间由清理回收（docs/03 §4.3）。同步执行；仓库正在运行别的操作时
+        返回 409 repository_busy。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots/{sid}/pin:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/SnapshotId"
+    post:
+      tags: [snapshots]
+      operationId: pinSnapshot
+      summary: 锁定快照，不被保留策略清理
+      description: 加上 eb-keep 标签。restic 改标签时会生成新的快照记录，返回的是新的快照（ID 不同）。仓库忙时 409 repository_busy。
+      responses:
+        "200":
+          description: 锁定后的快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots/{sid}/unpin:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/SnapshotId"
+    post:
+      tags: [snapshots]
+      operationId: unpinSnapshot
+      summary: 取消锁定
+      description: 去掉 eb-keep 标签，返回新的快照。仓库忙时 409 repository_busy。
+      responses:
+        "200":
+          description: 取消锁定后的快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Snapshot"
+        default:
+          $ref: "#/components/responses/Error"
+  /notify/channels:
+    get:
+      tags: [notify]
+      operationId: listNotifyChannels
+      summary: 通知渠道列表
+      responses:
+        "200":
+          description: 全部渠道，按名称排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [notify]
+      operationId: createNotifyChannel
+      summary: 新建通知渠道
+      description: 字段不合法时返回 bad_request，details.field 是字段名。名称重复返回 409 channel_name_taken。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotifyChannelInput"
+      responses:
+        "201":
+          description: 新建的渠道
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+  /notify/channels/test:
+    post:
+      tags: [notify]
+      operationId: testNotifyChannelInput
+      summary: 用表单内容发送测试消息，不保存
+      description: 修改已有渠道时传 channelId，没有填的敏感字段用原值补上。最长 15 秒，不重试。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotifyChannelTestInput"
+      responses:
+        "200":
+          description: 发送结果。发送失败也是 200，ok 为 false，原因在 message 里
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /notify/channels/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [notify]
+      operationId: getNotifyChannel
+      summary: 渠道详情
+      responses:
+        "200":
+          description: 渠道
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [notify]
+      operationId: updateNotifyChannel
+      summary: 修改渠道
+      description: 类型不能改。敏感字段不传或传空串表示保持原值；headers 传了就整体替换。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotifyChannelInput"
+      responses:
+        "200":
+          description: 修改后的渠道
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [notify]
+      operationId: deleteNotifyChannel
+      summary: 删除渠道
+      description: 任务的通知设置和系统设置里引用它的条目随之失效。
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
+  /notify/channels/{id}/enabled:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [notify]
+      operationId: setNotifyChannelEnabled
+      summary: 启用或停用渠道
+      description: 停用的渠道不发通知，仍然可以发送测试。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: 修改后的渠道
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotifyChannel"
+        default:
+          $ref: "#/components/responses/Error"
+  /notify/channels/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [notify]
+      operationId: testNotifyChannel
+      summary: 用已保存的渠道发送测试消息
+      responses:
+        "200":
+          description: 发送结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /settings:
+    get:
+      tags: [system]
+      operationId: getSettings
+      summary: 系统设置
+      responses:
+        "200":
+          description: 当前的设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [system]
+      operationId: updateSettings
+      summary: 修改系统设置
+      description: 并发上限立即生效，已经在运行的操作不受影响。渠道不存在时返回 bad_request。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Settings"
+      responses:
+        "200":
+          description: 修改后的设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        default:
+          $ref: "#/components/responses/Error"
+  /overview:
+    get:
+      tags: [system]
+      operationId: getOverview
+      summary: 概览
+      description: |
+        概览页的统计、需要处理的提示和正在运行的操作（docs/04 §2.4）。最近运行和仓库列表由页面分别请求
+        GET /runs?limit=10 和 GET /repositories。提示有变化时推送 alert.updated。
+      responses:
+        "200":
+          description: 概览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Overview"
+        default:
+          $ref: "#/components/responses/Error"
+  /system/status:
+    get:
+      tags: [system]
+      operationId: getSystemStatus
+      summary: 系统页的实例、目录和主密钥信息
+      description: 目录占用最多统计 3 秒，没统计完时 complete 为 false，大小是已经统计到的部分。
+      responses:
+        "200":
+          description: 系统状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatus"
+        default:
+          $ref: "#/components/responses/Error"
+  /tokens:
+    get:
+      tags: [system]
+      operationId: listApiTokens
+      summary: API 令牌列表
+      description: 按生成时间排序。只有令牌的前几个字符，令牌本身只在生成时返回一次。
+      responses:
+        "200":
+          description: 全部令牌
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiToken"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [system]
+      operationId: createApiToken
+      summary: 生成 API 令牌
+      description: |
+        名称 1～64 个字符，不能重复（409 token_name_taken）；最多 20 个（409 too_many_tokens）。
+        响应里的 token 只出现这一次，服务端只保存它的哈希。只能用会话 Cookie 调用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 64
+      responses:
+        "201":
+          description: 新令牌
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewApiToken"
+        default:
+          $ref: "#/components/responses/Error"
+  /tokens/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      tags: [system]
+      operationId: deleteApiToken
+      summary: 吊销 API 令牌
+      description: 立即生效。只能用会话 Cookie 调用。
+      responses:
+        "204":
+          description: 已吊销
+        default:
+          $ref: "#/components/responses/Error"
+components:
+  parameters:
+    SnapshotId:
+      name: sid
+      in: path
+      required: true
+      description: restic 的快照 ID（完整的 64 位十六进制）
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: easybackup_session
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: API 令牌，形如 ebk_ 加 43 个字符
+  responses:
+    Error:
+      description: 错误。客户端按 code 显示本地化文案，不直接显示 message。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    SystemInfo:
+      type: object
+      required: [name, version, apiVersion, setupRequired]
+      properties:
+        name:
+          type: string
+          description: 实例名
+          examples: [EasyBackup]
+        version:
+          type: string
+          description: 服务器版本号（SemVer）
+          examples: [1.0.0]
+        apiVersion:
+          type: integer
+          description: API 大版本号，对应路径前缀 /api/v{apiVersion}
+          examples: [1]
+        setupRequired:
+          type: boolean
+          description: 为 true 时尚未初始化
+    SetupStatus:
+      type: object
+      required: [setupRequired]
+      properties:
+        setupRequired:
+          type: boolean
+        codeLocked:
+          type: boolean
+          description: 初始化码已因输错太多次作废，需要重启容器
+        timezone:
+          type: string
+          description: 容器的时区（TZ），只读，决定 cron 的触发时刻
+          examples: [Asia/Shanghai]
+        sourceRoot:
+          type: string
+          examples: [/sources]
+        sources:
+          type: array
+          description: 源目录的根下挂载的目录。为空时界面提示还没有挂载任何源目录
+          items:
+            $ref: "#/components/schemas/MountedDir"
+        restoreRoot:
+          type: string
+          examples: [/restore]
+        restoreWritable:
+          type: boolean
+    MountedDir:
+      type: object
+      required: [name, readOnly]
+      properties:
+        name:
+          type: string
+          description: 目录名，即挂载点在源目录的根下的名字
+          examples: [photos]
+        readOnly:
+          type: boolean
+          description: 是否只读挂载（只在 Linux 上能判断，其他平台为 false）
+    SetupCodeInput:
+      type: object
+      required: [setupCode]
+      properties:
+        setupCode:
+          type: string
+          description: 8 位初始化码，不区分大小写，可以带分隔符
+          maxLength: 32
+          examples: [ABCD-2345]
+    SetupInput:
+      type: object
+      required: [setupCode, username, password]
+      properties:
+        setupCode:
+          type: string
+          maxLength: 32
+        username:
+          type: string
+          description: 3～32 位，小写字母、数字和 . _ -，保存为小写
+          maxLength: 64
+          examples: [admin]
+        password:
+          type: string
+          description: 至少 8 位，不能是常见的弱密码，不能与用户名相同
+          maxLength: 256
+        instanceName:
+          type: string
+          description: 实例名，最多 32 个字符。不填时为 EasyBackup
+          maxLength: 128
+    LoginInput:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          maxLength: 64
+        password:
+          type: string
+          maxLength: 256
+        rememberMe:
+          type: boolean
+          description: 30 天内免登录。不勾选时会话 7 天内有活动就续期
+    ChangePasswordInput:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          maxLength: 256
+        newPassword:
+          type: string
+          maxLength: 256
+    StorageType:
+      type: string
+      enum: [s3, webdav, openlist, rclone]
+      description: s3 走 restic 原生的 S3 后端；其余走 rclone 后端（docs/03 §2.1）
+    S3Config:
+      type: object
+      properties:
+        preset:
+          type: string
+          enum: [aws, aliyun, tencent, r2, b2, minio, custom]
+          description: 服务商预设，决定默认的寻址方式
+        endpoint:
+          type: string
+          description: 主机名，可以带 http:// 或 https://，不带路径。不带协议时按 https
+          examples: [oss-cn-hangzhou.aliyuncs.com]
+        region:
+          type: string
+          examples: [oss-cn-hangzhou]
+        bucket:
+          type: string
+        accessKey:
+          type: string
+        bucketLookup:
+          type: string
+          enum: [auto, dns, path]
+          description: 不填时按预设
+    WebdavConfig:
+      type: object
+      properties:
+        url:
+          type: string
+          description: WebDAV 地址。openlist 类型不填时是 http://openlist:5244/dav
+          examples: [https://dav.jianguoyun.com/dav]
+        vendor:
+          type: string
+          enum: [other, nextcloud, owncloud, sharepoint, sharepoint-ntlm, fastmail, infinitescale, rclone]
+          description: rclone 的 webdav 厂商类型。openlist 固定为 other
+        user:
+          type: string
+    Storage:
+      type: object
+      required: [id, name, type, summary, basePath, proxy, tpsLimit, secretSet, repositories, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          $ref: "#/components/schemas/StorageType"
+        summary:
+          type: string
+          description: 列表里显示的概要：Endpoint 和 Bucket，或地址，或 rclone 的类型
+        s3:
+          $ref: "#/components/schemas/S3Config"
+        webdav:
+          $ref: "#/components/schemas/WebdavConfig"
+        rcloneType:
+          type: string
+          description: rclone 类型的存储：粘贴的配置段里的后端类型，例如 onedrive。配置内容不回显
+        basePath:
+          type: string
+          description: 桶里的前缀或网盘里的目录，仓库路径接在它后面
+        proxy:
+          type: string
+          description: HTTP 代理地址，空串表示沿用容器的设置
+        tpsLimit:
+          type: number
+          description: rclone 类存储的请求速率上限（每秒请求数），0 表示不限
+        secretSet:
+          type: boolean
+          description: 密钥、密码或 rclone 配置已保存。敏感字段只写不读（docs/03 §12）
+        repositories:
+          type: integer
+          description: 使用这个存储的仓库数
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    StorageInput:
+      type: object
+      required: [name, type]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        type:
+          $ref: "#/components/schemas/StorageType"
+        s3:
+          $ref: "#/components/schemas/S3Config"
+        webdav:
+          $ref: "#/components/schemas/WebdavConfig"
+        secretKey:
+          type: string
+          maxLength: 1024
+          description: s3 的 Secret Key
+        password:
+          type: string
+          maxLength: 1024
+          description: webdav、openlist 的密码
+        rcloneConfig:
+          type: string
+          maxLength: 65536
+          description: rclone 类型：rclone config show <名称> 的输出，只接受一段，不接受 crypt 等包装类型
+        basePath:
+          type: string
+          maxLength: 512
+        proxy:
+          type: string
+          maxLength: 512
+        tpsLimit:
+          type: number
+          minimum: 0
+          maximum: 1000
+    StorageTestInput:
+      allOf:
+        - $ref: "#/components/schemas/StorageInput"
+        - type: object
+          properties:
+            storageId:
+              type: string
+              format: uuid
+              description: 修改已有存储时传，没有填的敏感字段用原值补上
+    TestResult:
+      type: object
+      required: [ok, message, durationMs]
+      properties:
+        ok:
+          type: boolean
+        message:
+          type: string
+          description: 失败时 restic 和 rclone 的报错，原样显示，不改写
+        durationMs:
+          type: integer
+          format: int64
+    RunKind:
+      type: string
+      enum: [backup, restore, prune, check, selftest]
+    RunStatus:
+      type: string
+      enum: [queued, running, success, warning, failed, cancelled, interrupted]
+    Run:
+      type: object
+      required: [id, kind, trigger, status, queuedAt, summary]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/RunKind"
+        trigger:
+          type: string
+          enum: [schedule, manual]
+        planId:
+          type: string
+        repositoryId:
+          type: string
+        groupId:
+          type: string
+          description: 一次任务运行备份到多个目标时，各目标的记录用它关联
+        status:
+          $ref: "#/components/schemas/RunStatus"
+        queuedAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        snapshotId:
+          type: string
+        summary:
+          type: object
+          additionalProperties: true
+          description: 各类操作自己的汇总。selftest 是各步骤的结果（SelftestSummary）
+        error:
+          type: string
+          description: 失败的原因，restic 的报错原样放在这里
+    RepositoryOptions:
+      type: object
+      description: 仓库选项（docs/03 §3.2），0 表示用 restic 的默认值
+      properties:
+        limitUploadKiB:
+          type: integer
+          minimum: 0
+        limitDownloadKiB:
+          type: integer
+          minimum: 0
+        connections:
+          type: integer
+          minimum: 0
+          maximum: 64
+        packSizeMiB:
+          type: integer
+          minimum: 0
+          maximum: 128
+    RepositoryStats:
+      type: object
+      required: [totalSize, totalUncompressedSize, snapshotsCount]
+      properties:
+        totalSize:
+          type: integer
+          format: int64
+          description: 仓库占用的空间（压缩后）
+        totalUncompressedSize:
+          type: integer
+          format: int64
+        snapshotsCount:
+          type: integer
+          format: int64
+    Repository:
+      type: object
+      required: [id, name, storageId, storageName, storageType, path, url, options, pruneCron, checkCron, checkReadPercent, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        storageId:
+          type: string
+          format: uuid
+        storageName:
+          type: string
+        storageType:
+          $ref: "#/components/schemas/StorageType"
+        path:
+          type: string
+          description: 存储的基础路径下的仓库路径
+        url:
+          type: string
+          description: restic 的仓库地址，例如 s3:https://.../bucket/path 或 rclone:eb:path
+        resticId:
+          type: string
+        options:
+          $ref: "#/components/schemas/RepositoryOptions"
+        pruneCron:
+          type: string
+        checkCron:
+          type: string
+        checkReadPercent:
+          type: integer
+        stats:
+          $ref: "#/components/schemas/RepositoryStats"
+        statsAt:
+          type: string
+          format: date-time
+        lastCheckAt:
+          type: string
+          format: date-time
+        lastCheckStatus:
+          type: string
+          enum: [ok, failed]
+        nextPruneAt:
+          type: string
+          format: date-time
+        nextCheckAt:
+          type: string
+          format: date-time
+        plans:
+          type: integer
+          description: 使用这个仓库的备份任务数
+        kitDownloadedAt:
+          type: string
+          format: date-time
+          description: 最近一次下载恢复凭据的时间；没有下载过时界面上提示
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    RepositoryProbeInput:
+      type: object
+      required: [storageId, path, password]
+      properties:
+        storageId:
+          type: string
+          format: uuid
+        path:
+          type: string
+          maxLength: 512
+        password:
+          type: string
+          maxLength: 256
+    RepositoryProbe:
+      type: object
+      required: [state, url, defaults]
+      properties:
+        state:
+          type: string
+          enum: [empty, existing, wrong_password, error]
+          description: empty 是这里还没有仓库，可以初始化；existing 是已有仓库且密码正确
+        message:
+          type: string
+        url:
+          type: string
+        defaults:
+          $ref: "#/components/schemas/RepositoryOptions"
+    RepositoryCreateInput:
+      type: object
+      required: [name, storageId, path, password]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        storageId:
+          type: string
+          format: uuid
+        path:
+          type: string
+          maxLength: 512
+        password:
+          type: string
+          maxLength: 256
+          description: 至少 8 位。丢失后数据无法恢复
+        options:
+          $ref: "#/components/schemas/RepositoryOptions"
+        selftest:
+          type: boolean
+          default: true
+    RepositoryCreated:
+      type: object
+      required: [repository, created]
+      properties:
+        repository:
+          $ref: "#/components/schemas/Repository"
+        created:
+          type: boolean
+          description: true 是新初始化的仓库，false 是连接了已有的仓库
+        selftestRunId:
+          type: string
+          format: uuid
+    RepositoryUpdateInput:
+      type: object
+      required: [name, options, pruneCron, checkCron, checkReadPercent]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        options:
+          $ref: "#/components/schemas/RepositoryOptions"
+        pruneCron:
+          type: string
+          maxLength: 128
+        checkCron:
+          type: string
+          maxLength: 128
+        checkReadPercent:
+          type: integer
+          minimum: 0
+          maximum: 100
+    DirListing:
+      type: object
+      required: [root, path, entries]
+      properties:
+        root:
+          type: string
+          description: 根目录在容器里的绝对路径，例如 /sources
+        path:
+          type: string
+          description: 规范化后的相对路径，根目录本身是空串
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/DirEntry"
+    DirEntry:
+      type: object
+      required: [name, path, readOnly, hasChildren]
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+          description: 相对于根目录的路径，用 / 分隔
+        readOnly:
+          type: boolean
+          description: 所在的文件系统是否只读挂载
+        hasChildren:
+          type: boolean
+          description: 下面还有没有子目录
+    SchedulePreview:
+      type: object
+      required: [timezone, next]
+      properties:
+        timezone:
+          type: string
+        next:
+          type: array
+          items:
+            type: string
+            format: date-time
+    PlanOptions:
+      type: object
+      description: 备份选项（docs/03 §4.1）
+      properties:
+        excludeCaches:
+          type: boolean
+          description: --exclude-caches
+        oneFileSystem:
+          type: boolean
+          description: --one-file-system
+        ignoreInode:
+          type: boolean
+          description: --ignore-inode
+    Retention:
+      type: object
+      description: 保留策略（docs/03 §4.3）。0 或不填表示这一项不保留；全部为 0 表示不清理
+      properties:
+        last:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        hourly:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        daily:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        weekly:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        monthly:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        yearly:
+          type: integer
+          minimum: 0
+          maximum: 10000
+    PlanTarget:
+      type: object
+      required: [repositoryId, repositoryName]
+      properties:
+        repositoryId:
+          type: string
+          format: uuid
+        repositoryName:
+          type: string
+    GroupStatus:
+      type: string
+      enum: [queued, running, success, warning, partial, failed, cancelled, interrupted]
+      description: |
+        一次任务运行的整体结果（docs/03 §4.2）：有运行中的是 running，其次是 queued；全部成功是 success，
+        成功但有警告是 warning；有成功也有失败是 partial；全部失败是 failed（全部已取消或全部已中断时是这两种）。
+    PlanLastRun:
+      type: object
+      required: [groupId, status, queuedAt]
+      properties:
+        groupId:
+          type: string
+        status:
+          $ref: "#/components/schemas/GroupStatus"
+        queuedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+    Plan:
+      type: object
+      required: [id, name, enabled, sources, excludes, options, cron, retention, targets, notify, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        enabled:
+          type: boolean
+        sources:
+          type: array
+          description: 源目录，相对于 /sources 的路径
+          items:
+            type: string
+        excludes:
+          type: array
+          items:
+            type: string
+        options:
+          $ref: "#/components/schemas/PlanOptions"
+        cron:
+          type: string
+          description: 5 段 cron 表达式；为空表示只手动运行
+        retention:
+          $ref: "#/components/schemas/Retention"
+        targets:
+          type: array
+          description: 目标仓库，按执行的先后顺序
+          items:
+            $ref: "#/components/schemas/PlanTarget"
+        nextRunAt:
+          type: string
+          format: date-time
+          description: 下一次按计划运行的时刻；停用或没有计划时没有
+        lastRun:
+          $ref: "#/components/schemas/PlanLastRun"
+        notify:
+          $ref: "#/components/schemas/NotifyRule"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    NotifyRule:
+      type: object
+      description: 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果。响应里两个字段都有
+      required: [channels]
+      properties:
+        channels:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+          description: 通知哪些渠道。删除渠道后它的 ID 留在这里，发送时跳过
+        events:
+          type: array
+          items:
+            type: string
+            enum: [success, warning, failed]
+          description: 通知哪些结果。warning 包含部分成功。请求里不传时是默认值 [warning, failed]，传空数组表示不通知
+    Settings:
+      type: object
+      required: [instanceName, concurrency, logRetentionDays, maintenanceChannels]
+      properties:
+        instanceName:
+          type: string
+          maxLength: 64
+          description: 实例名，显示在顶栏和通知标题里
+        concurrency:
+          type: integer
+          minimum: 1
+          maximum: 8
+          description: 全局并发上限，同时运行的操作数（docs/03 §5.2）
+        logRetentionDays:
+          type: integer
+          minimum: 1
+          maximum: 3650
+          description: 运行记录和日志保留的天数
+        maintenanceChannels:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+          description: 校验失败、清理失败时通知的渠道
+    PlanInput:
+      type: object
+      required: [name, sources, targets]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        enabled:
+          type: boolean
+          default: true
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 1024
+        excludes:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+            maxLength: 1024
+        options:
+          $ref: "#/components/schemas/PlanOptions"
+        cron:
+          type: string
+          maxLength: 128
+        retention:
+          $ref: "#/components/schemas/Retention"
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+        notify:
+          $ref: "#/components/schemas/NotifyRule"
+    PlanRunStarted:
+      type: object
+      required: [groupId, runs]
+      properties:
+        groupId:
+          type: string
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/Run"
+    SnapshotSummary:
+      type: object
+      description: 生成这个快照的 backup 的汇总
+      required: [filesNew, filesChanged, filesUnmodified, dataAdded, totalFilesProcessed, totalBytesProcessed]
+      properties:
+        filesNew:
+          type: integer
+          format: int64
+        filesChanged:
+          type: integer
+          format: int64
+        filesUnmodified:
+          type: integer
+          format: int64
+        dataAdded:
+          type: integer
+          format: int64
+          description: 新增的数据量（压缩前）
+        dataAddedPacked:
+          type: integer
+          format: int64
+        totalFilesProcessed:
+          type: integer
+          format: int64
+        totalBytesProcessed:
+          type: integer
+          format: int64
+    Snapshot:
+      type: object
+      required: [id, shortId, repositoryId, time, hostname, paths, tags, pinned]
+      properties:
+        id:
+          type: string
+        shortId:
+          type: string
+        repositoryId:
+          type: string
+          format: uuid
+        time:
+          type: string
+          format: date-time
+        hostname:
+          type: string
+        paths:
+          type: array
+          items:
+            type: string
+        tags:
+          type: array
+          items:
+            type: string
+        planId:
+          type: string
+          description: 由 eb-plan-<任务 ID> 标签得出；其他工具生成的快照没有
+        pinned:
+          type: boolean
+        summary:
+          $ref: "#/components/schemas/SnapshotSummary"
+    RestorePlan:
+      type: object
+      required: [snapshot, totalSize, newTarget, restoreFree, sourcesWritable, sourceFree]
+      properties:
+        snapshot:
+          $ref: "#/components/schemas/Snapshot"
+        totalSize:
+          type: integer
+          format: int64
+          description: 快照里文件的总大小；restic 0.17 之前生成的快照没有汇总，是 0
+        newTarget:
+          type: string
+          description: 恢复到新目录时的路径
+        restoreFree:
+          type: integer
+          format: int64
+          description: /restore 所在卷的可用空间，读不到时是 -1
+        sourcesWritable:
+          type: boolean
+          description: 快照里的源目录现在是否可写。只读挂载时不能恢复到原位置
+        sourceFree:
+          type: integer
+          format: int64
+    RestoreInput:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: string
+          enum: [new, original]
+        verify:
+          type: boolean
+          default: false
+          description: 恢复后校验（restic restore --verify）
+    NotifyChannelType:
+      type: string
+      enum: [smtp, wecom, dingtalk, feishu, bark, telegram, ntfy, webhook]
+      description: smtp 是邮件；wecom、dingtalk、feishu、bark、telegram、ntfy 是 Webhook 的预设；webhook 是自定义（docs/03 §10.1）
+    NotifyConfig:
+      type: object
+      description: 不敏感的字段。只有对应类型用到的字段有值
+      properties:
+        host:
+          type: string
+          description: smtp 服务器，不带端口
+        port:
+          type: integer
+          description: smtp 端口。不填时按加密方式：ssl 465、starttls 587、none 25
+        security:
+          type: string
+          enum: [ssl, starttls, none]
+        username:
+          type: string
+        from:
+          type: string
+          description: 发件人，可以带显示名
+          examples: [EasyBackup <me@example.com>]
+        to:
+          type: array
+          items:
+            type: string
+          description: 收件人，1 到 20 个
+        server:
+          type: string
+          description: bark、telegram、ntfy 的服务器地址。不填时是 https://api.day.app、https://api.telegram.org、https://ntfy.sh
+        group:
+          type: string
+          description: bark 的通知分组，不填时是 EasyBackup
+        chatId:
+          type: string
+          description: telegram 的 Chat ID
+        method:
+          type: string
+          description: 自定义 Webhook 的方法，POST 或 PUT，默认 POST
+        contentType:
+          type: string
+          description: 自定义 Webhook 的 Content-Type，默认 application/json
+        bodyTemplate:
+          type: string
+          maxLength: 8192
+          description: |
+            自定义 Webhook 的请求体，Go text/template 语法。可用 .Title、.Text、.Event、.Level、.Instance、.Plan，
+            json 函数把值转成 JSON 字符串，例如 {"text": {{json .Text}}}。不填时用默认模板
+    NotifySecret:
+      type: object
+      description: 敏感的字段，只写不读。修改时不传或传空串表示保持原值
+      properties:
+        password:
+          type: string
+          maxLength: 1024
+          description: smtp 的密码或授权码
+        url:
+          type: string
+          maxLength: 2048
+          description: wecom、dingtalk、feishu、webhook 的地址（地址里带 key 或 access_token）
+        signSecret:
+          type: string
+          maxLength: 1024
+          description: 钉钉的加签密钥（SEC 开头）、飞书的签名密钥，可选
+        deviceKey:
+          type: string
+          maxLength: 256
+          description: bark 的设备 Key
+        botToken:
+          type: string
+          maxLength: 256
+          description: telegram 的 Bot Token
+        topic:
+          type: string
+          maxLength: 256
+          description: ntfy 的主题。在 ntfy.sh 上知道主题就能订阅，按密码对待
+        token:
+          type: string
+          maxLength: 1024
+          description: ntfy 的访问令牌，可选
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          description: 自定义 Webhook 的请求头
+    NotifyChannel:
+      type: object
+      required: [id, name, type, enabled, summary, config, secretSet, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          $ref: "#/components/schemas/NotifyChannelType"
+        enabled:
+          type: boolean
+        summary:
+          type: string
+          description: 列表里显示的概要：收件人，或服务器的主机名。地址里常带密钥，不直接显示
+        config:
+          $ref: "#/components/schemas/NotifyConfig"
+        secretSet:
+          type: array
+          items:
+            type: string
+          description: 已设置的敏感字段名，例如 [url, signSecret]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    NotifyChannelInput:
+      type: object
+      required: [name, type]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        type:
+          $ref: "#/components/schemas/NotifyChannelType"
+        enabled:
+          type: boolean
+          description: 不传时为 true
+        config:
+          $ref: "#/components/schemas/NotifyConfig"
+        secret:
+          $ref: "#/components/schemas/NotifySecret"
+    NotifyChannelTestInput:
+      allOf:
+        - $ref: "#/components/schemas/NotifyChannelInput"
+        - type: object
+          properties:
+            channelId:
+              type: string
+              format: uuid
+              description: 修改已有渠道时传，没有填的敏感字段用原值补上
+    Overview:
+      type: object
+      required: [plans, last24h, totalSize, repositories, alerts, active]
+      properties:
+        plans:
+          type: object
+          required: [total, enabled]
+          properties:
+            total:
+              type: integer
+            enabled:
+              type: integer
+        last24h:
+          type: object
+          description: 最近 24 小时内结束的运行，按状态计数（不分类型）
+          required: [success, warning, failed]
+          properties:
+            success:
+              type: integer
+            warning:
+              type: integer
+            failed:
+              type: integer
+        totalSize:
+          type: integer
+          format: int64
+          description: 各仓库最近一次统计的占用合计（字节）
+        repositories:
+          type: integer
+        nextRun:
+          type: object
+          description: 下一次按计划运行的任务；没有计划时不返回
+          required: [planId, planName, at]
+          properties:
+            planId:
+              type: string
+              format: uuid
+            planName:
+              type: string
+            at:
+              type: string
+              format: date-time
+        alerts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Alert"
+        active:
+          type: array
+          description: 排队中和运行中的操作，按排队时间
+          items:
+            $ref: "#/components/schemas/Run"
+    Alert:
+      type: object
+      description: 需要处理的事情
+      required: [kind, id, name]
+      properties:
+        kind:
+          type: string
+          enum: [plan_failed, check_failed, kit_missing]
+          description: plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据
+        id:
+          type: string
+          format: uuid
+          description: 任务或仓库的 ID
+        name:
+          type: string
+        groupId:
+          type: string
+          description: plan_failed：那次运行的分组 ID
+        status:
+          $ref: "#/components/schemas/GroupStatus"
+        at:
+          type: string
+          format: date-time
+          description: 运行或校验的时间
+    SystemStatus:
+      type: object
+      required: [version, resticVersion, rcloneVersion, timezone, sourceRoot, sources, restoreRoot, restoreWritable, restoreFree, dataDir, data, cacheDir, cache, masterKeySource]
+      properties:
+        version:
+          type: string
+        resticVersion:
+          type: string
+        rcloneVersion:
+          type: string
+        timezone:
+          type: string
+          description: 容器的 TZ，只读
+        sourceRoot:
+          type: string
+        sources:
+          type: array
+          description: 源目录的根下挂载的目录
+          items:
+            $ref: "#/components/schemas/MountedDir"
+        restoreRoot:
+          type: string
+        restoreWritable:
+          type: boolean
+        restoreFree:
+          type: integer
+          format: int64
+          description: 恢复目录所在文件系统的可用空间（字节），读不到时是 -1
+        dataDir:
+          type: string
+        data:
+          $ref: "#/components/schemas/DirUsage"
+        cacheDir:
+          type: string
+        cache:
+          $ref: "#/components/schemas/DirUsage"
+        masterKeySource:
+          type: string
+          enum: [env, file, generated, data_dir]
+          description: 主密钥来自环境变量、密钥文件，还是数据目录里的 master.key（首次启动时生成）
+    DirUsage:
+      type: object
+      required: [size, complete, free]
+      properties:
+        size:
+          type: integer
+          format: int64
+        complete:
+          type: boolean
+        free:
+          type: integer
+          format: int64
+          description: 所在文件系统的可用空间，读不到时是 -1
+    ApiToken:
+      type: object
+      required: [id, name, prefix, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        prefix:
+          type: string
+          description: 令牌的前 10 个字符，用来辨认是哪一个
+          examples: [ebk_AbC123]
+        createdAt:
+          type: integer
+          format: int64
+          description: UTC 毫秒时间戳
+        lastUsedAt:
+          type: integer
+          format: int64
+          description: 最后一次使用的时间（最多每 5 分钟更新一次）；没用过时没有这个字段
+    NewApiToken:
+      allOf:
+        - $ref: "#/components/schemas/ApiToken"
+        - type: object
+          required: [token]
+          properties:
+            token:
+              type: string
+              description: 令牌本身，只在这里出现一次
+    User:
+      type: object
+      required: [id, username]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+          examples: [admin]
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            机器可读的错误码。通用错误码：bad_request（400）、unauthorized（401）、forbidden（403）、
+            not_found（404）、method_not_allowed（405）、conflict（409）、payload_too_large（413）、
+            unsupported_media_type（415）、rate_limited（429）、internal（500）、setup_required（503）。
+            业务错误码随各接口定义。
+          examples: [setup_required]
+        message:
+          type: string
+          description: 说明。restic 的报错原样放在这里，不改写
+        details:
+          type: object
+          additionalProperties: true

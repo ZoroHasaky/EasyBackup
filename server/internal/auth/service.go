@@ -329,10 +329,11 @@ func (s *Service) CreateSession(ctx context.Context, userID string, remember boo
 	return sess, err
 }
 
-// Principal 是已登录的请求方。
+// Principal 是已登录的请求方：用会话 Cookie 登录的（Session 有值），或者用 API 令牌的（TokenID 有值）。
 type Principal struct {
 	User    store.User
 	Session store.Session
+	TokenID string
 	// Renewed 不为空时，会话已续期，需要重新下发 Cookie
 	Renewed *Session
 }

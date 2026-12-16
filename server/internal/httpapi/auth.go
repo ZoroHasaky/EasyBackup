@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,7 +34,19 @@ var setupOperations = map[string]bool{
 	"Setup":           true,
 }
 
-var errSetupRequired = apierr.New(http.StatusServiceUnavailable, apierr.CodeSetupRequired, "not set up yet")
+// 只能用会话 Cookie 调用的接口：API 令牌不能管理令牌、改密码和注销（docs/03 §9）。
+var sessionOnlyOperations = map[string]bool{
+	"ListApiTokens":  true,
+	"CreateApiToken": true,
+	"DeleteApiToken": true,
+	"ChangePassword": true,
+	"Logout":         true,
+}
+
+var (
+	errSetupRequired = apierr.New(http.StatusServiceUnavailable, apierr.CodeSetupRequired, "not set up yet")
+	errSessionOnly   = apierr.New(http.StatusForbidden, apierr.CodeForbidden, "this operation requires a login session, not an API token")
+)
 
 type ctxKey int
 
@@ -68,12 +81,23 @@ func (s *Server) authMiddleware(f StrictHandlerFunc, operationID string) StrictH
 		if err != nil {
 			return nil, err
 		}
+		if p.TokenID != "" && sessionOnlyOperations[operationID] {
+			return nil, errSessionOnly
+		}
 		return f(context.WithValue(ctx, principalKey, p), w, r, request)
 	}
 }
 
-// authenticate 从 Cookie 中取会话令牌并校验。无效时顺便清除 Cookie；续期后重新下发 Cookie。
+// authenticate 校验请求方。带了 Authorization 头时只按 API 令牌认证（Bearer），不看 Cookie；
+// 否则从 Cookie 中取会话令牌并校验，无效时顺便清除 Cookie，续期后重新下发 Cookie。
 func (s *Server) authenticate(ctx context.Context, w http.ResponseWriter, r *http.Request) (*auth.Principal, error) {
+	if h := r.Header.Get("Authorization"); h != "" {
+		scheme, token, ok := strings.Cut(h, " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") {
+			return nil, auth.ErrUnauthorized
+		}
+		return s.auth.AuthenticateAPIToken(ctx, strings.TrimSpace(token))
+	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
 		return nil, auth.ErrUnauthorized

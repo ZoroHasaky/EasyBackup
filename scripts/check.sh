@@ -21,7 +21,7 @@ for t in "${targets[@]}"; do
     server)
       cd "$root/server"
       go generate ./...
-      check_generated server/internal/httpapi/api.gen.go server/internal/db/store
+      check_generated server/internal/httpapi/api.gen.go server/internal/httpapi/openapi.yaml server/internal/db/store
       unformatted="$(gofmt -l .)"
       [[ -z "$unformatted" ]] || { echo "gofmt: $unformatted"; exit 1; }
       go vet ./...

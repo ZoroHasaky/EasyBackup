@@ -38,6 +38,7 @@ function routes(over: Record<string, Handler> = {}): Record<string, Handler> {
         maintenanceChannels: [CH, 'gone'],
       }),
     'GET /notify/channels': () => json(200, [{ id: CH, name: '邮件', type: 'smtp', enabled: true }]),
+    'GET /tokens': () => json(200, []),
     ...over,
   }
 }
@@ -99,5 +100,63 @@ describe('SystemView', () => {
     ;(document.querySelector('[data-test="save"]') as HTMLElement).click()
     await flushPromises()
     expect(document.querySelector('[data-test="save-error"]')).not.toBeNull()
+  })
+
+  it('creates an API token, shows it once and revokes it', async () => {
+    const TK = '6a0f8c1e-3333-4b2a-8f1d-2e9c7b5a4d10'
+    const token = { id: TK, name: '同步脚本', prefix: 'ebk_AbC123', createdAt: Date.UTC(2026, 11, 16, 1, 0) }
+    let list: unknown[] = []
+    const calls = mockApi(
+      routes({
+        'GET /tokens': () => json(200, list),
+        'POST /tokens': async (req) => {
+          const { name } = await req.json()
+          list = [{ ...token, name }]
+          return json(201, { ...token, name, token: 'ebk_AbC123xyz' })
+        },
+        [`DELETE /tokens/${TK}`]: () => {
+          list = []
+          return new Response(null, { status: 204 })
+        },
+      }),
+    )
+    await mountView(SystemView, '/system')
+    expect(document.querySelector('[data-test="token-empty"]')).not.toBeNull()
+    ;(document.querySelector('[data-test="token-new"]') as HTMLElement).click()
+    await flushPromises()
+    await fill('[data-test="token-name"]', ' 同步脚本 ')
+    ;(document.querySelector('[data-test="token-create"]') as HTMLElement).click()
+    await flushPromises()
+    expect(await calls.find((r) => r.method === 'POST')!.json()).toEqual({ name: '同步脚本' })
+    const shown = document.querySelector('[data-test="token-value"] input') as HTMLInputElement
+    expect(shown.value).toBe('ebk_AbC123xyz')
+    // 列表里只有前缀，按容器的时区显示时间
+    const row = document.querySelector('[data-test="token-同步脚本"]')!
+    expect(row.textContent).toContain('ebk_AbC123…')
+    expect(row.textContent).toContain('2026-12-16 09:00')
+    expect(row.textContent).toContain('还没用过')
+    ;(document.querySelector('[data-test="token-done"]') as HTMLElement).click()
+    await flushPromises()
+
+    ;(row.querySelector('[data-test="token-revoke"]') as HTMLElement).click()
+    await flushPromises()
+    const confirm = [...document.querySelectorAll('.n-dialog .n-button')].find((b) =>
+      b.textContent?.includes('吊销'),
+    )
+    ;(confirm as HTMLElement).click()
+    await flushPromises()
+    expect(calls.some((r) => r.method === 'DELETE')).toBe(true)
+    expect(document.querySelector('[data-test="token-empty"]')).not.toBeNull()
+  })
+
+  it('shows why a token could not be created', async () => {
+    mockApi(routes({ 'POST /tokens': () => apiError(409, 'token_name_taken') }))
+    await mountView(SystemView, '/system')
+    ;(document.querySelector('[data-test="token-new"]') as HTMLElement).click()
+    await flushPromises()
+    await fill('[data-test="token-name"]', 'x')
+    ;(document.querySelector('[data-test="token-create"]') as HTMLElement).click()
+    await flushPromises()
+    expect(document.querySelector('[data-test="token-error"]')?.textContent).toContain('同名的令牌')
   })
 })

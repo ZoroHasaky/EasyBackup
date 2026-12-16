@@ -13,6 +13,10 @@ info:
     不开放 CORS；修改类请求（POST、PUT、PATCH、DELETE）必须带 `Content-Type: application/json`，否则返回 415。
 
     尚未初始化时，除 `GET /system/info` 和 `/setup` 下的接口外都返回 503 `setup_required`。
+
+    API 令牌（docs/03 §9）：脚本可以不登录，在请求头里带 `Authorization: Bearer ebk_…` 调用接口，权限与管理员相同，
+    只是不能管理令牌、修改密码和注销（返回 403 forbidden）。令牌在系统页生成，只显示一次。
+    带了 Authorization 头时只按令牌认证，不看 Cookie；令牌无效返回 401 unauthorized。
 servers:
   - url: /api/v1
 tags:
@@ -40,6 +44,7 @@ tags:
       repository.updated、alert.updated。由服务端手写 handler，不经过代码生成。
 security:
   - cookieAuth: []
+  - bearerAuth: []
 paths:
   /system/info:
     get:
@@ -1197,6 +1202,63 @@ paths:
                 $ref: "#/components/schemas/SystemStatus"
         default:
           $ref: "#/components/responses/Error"
+  /tokens:
+    get:
+      tags: [system]
+      operationId: listApiTokens
+      summary: API 令牌列表
+      description: 按生成时间排序。只有令牌的前几个字符，令牌本身只在生成时返回一次。
+      responses:
+        "200":
+          description: 全部令牌
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiToken"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [system]
+      operationId: createApiToken
+      summary: 生成 API 令牌
+      description: |
+        名称 1～64 个字符，不能重复（409 token_name_taken）；最多 20 个（409 too_many_tokens）。
+        响应里的 token 只出现这一次，服务端只保存它的哈希。只能用会话 Cookie 调用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 64
+      responses:
+        "201":
+          description: 新令牌
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewApiToken"
+        default:
+          $ref: "#/components/responses/Error"
+  /tokens/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      tags: [system]
+      operationId: deleteApiToken
+      summary: 吊销 API 令牌
+      description: 立即生效。只能用会话 Cookie 调用。
+      responses:
+        "204":
+          description: 已吊销
+        default:
+          $ref: "#/components/responses/Error"
 components:
   parameters:
     SnapshotId:
@@ -1219,6 +1281,10 @@ components:
       type: apiKey
       in: cookie
       name: easybackup_session
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: API 令牌，形如 ebk_ 加 43 个字符
   responses:
     Error:
       description: 错误。客户端按 code 显示本地化文案，不直接显示 message。
@@ -2299,6 +2365,36 @@ components:
           type: integer
           format: int64
           description: 所在文件系统的可用空间，读不到时是 -1
+    ApiToken:
+      type: object
+      required: [id, name, prefix, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        prefix:
+          type: string
+          description: 令牌的前 10 个字符，用来辨认是哪一个
+          examples: [ebk_AbC123]
+        createdAt:
+          type: integer
+          format: int64
+          description: UTC 毫秒时间戳
+        lastUsedAt:
+          type: integer
+          format: int64
+          description: 最后一次使用的时间（最多每 5 分钟更新一次）；没用过时没有这个字段
+    NewApiToken:
+      allOf:
+        - $ref: "#/components/schemas/ApiToken"
+        - type: object
+          required: [token]
+          properties:
+            token:
+              type: string
+              description: 令牌本身，只在这里出现一次
     User:
       type: object
       required: [id, username]

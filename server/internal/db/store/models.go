@@ -8,6 +8,15 @@ import (
 	"database/sql"
 )
 
+type ApiToken struct {
+	ID         string
+	Name       string
+	TokenHash  []byte
+	Prefix     string
+	CreatedAt  int64
+	LastUsedAt sql.NullInt64
+}
+
 type NotifyChannel struct {
 	ID         string
 	Name       string

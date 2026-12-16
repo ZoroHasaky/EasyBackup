@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api, toApiError } from '@/api/client'
 import { errorMessage } from '@/api/errors'
 import type { components } from '@/api/schema'
+import ApiTokensCard from '@/components/ApiTokensCard.vue'
 import ManageShell from '@/components/ManageShell.vue'
 import { useSessionStore } from '@/stores/session'
 import { formatBytes } from '@/utils/format'
@@ -18,6 +19,7 @@ type DirUsage = components['schemas']['DirUsage']
 //   运行：并发上限、日志保留天数、校验和清理的通知渠道
 //   目录：/sources 下的挂载和是否只读、/restore 的可用空间、/data 和 /cache 的占用
 //   主密钥：来源和备份 /data 的提醒
+//   API 令牌：ApiTokensCard
 const { t, te } = useI18n()
 const message = useMessage()
 const session = useSessionStore()
@@ -210,6 +212,8 @@ const used = (u: DirUsage) =>
               </NAlert>
             </div>
           </section>
+
+          <ApiTokensCard :time-zone="status.timezone" />
         </div>
       </div>
 
