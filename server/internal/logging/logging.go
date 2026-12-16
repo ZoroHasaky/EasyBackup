@@ -32,6 +32,8 @@ var (
 	tokenParam = regexp.MustCompile(`(?i)([?&](?:token|access_token|refresh_token|jwt|key|sign|signature)=)[^&\s"']+`)
 	authHeader = regexp.MustCompile(`(?i)\b(authorization|cookie|set-cookie)(["']?\s*[:=]\s*["']?)(?:bearer\s+|basic\s+)?[^\s"',;]+`)
 	envSecret  = regexp.MustCompile(`\b([A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN|_KEY)[A-Z0-9_]*=)[^\s"']+`)
+	// EasyBackup 自己的 API 令牌（auth.APITokenPrefix），出现在哪里都替换
+	apiToken = regexp.MustCompile(`\bebk_[A-Za-z0-9_-]{20,}`)
 )
 
 // minSecretLen 以下的值不登记：太短的值会把日志里无关的内容也替换掉。
@@ -73,6 +75,7 @@ func Redact(s string) string {
 	s = urlUserinfo.ReplaceAllString(s, "$1://"+mask+"@")
 	s = tokenParam.ReplaceAllString(s, "${1}"+mask)
 	s = envSecret.ReplaceAllString(s, "${1}"+mask)
+	s = apiToken.ReplaceAllString(s, mask)
 	return authHeader.ReplaceAllString(s, "${1}${2}"+mask)
 }
 

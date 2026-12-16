@@ -22,6 +22,8 @@ func TestRedact(t *testing.T) {
 		// restic、rclone 的环境变量
 		"env RESTIC_PASSWORD=hunter2 AWS_SECRET_ACCESS_KEY=abc/def RCLONE_CONFIG=/run/x": "env RESTIC_PASSWORD=*** AWS_SECRET_ACCESS_KEY=*** RCLONE_CONFIG=/run/x",
 		"tokens counted: 3": "tokens counted: 3",
+		"curl -H X ebk_Qx3l9VtYb0aZ1-_kLmNoPqRsTuVwXyZ0123456789ab /api": "curl -H X *** /api",
+		"ebk_short": "ebk_short",
 	}
 	for in, want := range cases {
 		if got := Redact(in); got != want {

@@ -118,6 +118,7 @@ func (s *Server) authenticate(ctx context.Context, w http.ResponseWriter, r *htt
 
 // setSessionCookie 写入会话 Cookie：HttpOnly、SameSite=Strict，经 HTTPS 访问时加 Secure（docs/03 §9）。
 func setSessionCookie(w http.ResponseWriter, sess auth.Session, secure bool) {
+	// #nosec G124 -- Secure 按是否经 HTTPS 访问设置：局域网里常用 http 访问，加了 Secure 浏览器就不保存 Cookie
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: sess.Token, Path: "/", MaxAge: int(time.Until(sess.Expires).Seconds()),
 		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode,
@@ -125,6 +126,7 @@ func setSessionCookie(w http.ResponseWriter, sess auth.Session, secure bool) {
 }
 
 func clearSessionCookie(w http.ResponseWriter, secure bool) {
+	// #nosec G124 -- 同 setSessionCookie
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode,
 	})
