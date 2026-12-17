@@ -13,7 +13,7 @@
 
 需要 Docker 和 Docker Compose（群晖、威联通、飞牛、Unraid 等 NAS 的 Docker 套件都可以）。
 
-1. 建一个空目录（例如 `/volume1/docker/easybackup`），从 [Releases](../../releases) 下载 `docker-compose.yml` 放进去。
+1. 建一个空目录（例如 `/volume1/docker/easybackup`），从 [Releases](https://github.com/ZoroHasaky/EasyBackup/releases) 下载 `docker-compose.yml` 放进去。
 2. 打开 `docker-compose.yml`，在 `volumes` 里加上要备份的目录，一行一个，挂到 `/sources` 下面：
 
    ```yaml
