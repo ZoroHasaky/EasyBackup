@@ -62,7 +62,8 @@ FROM alpine:3.23
 ARG ALPINE_MIRROR=
 RUN if [ -n "$ALPINE_MIRROR" ]; then sed -i "s#dl-cdn.alpinelinux.org#$ALPINE_MIRROR#g" /etc/apk/repositories; fi
 # tini 做 1 号进程，把停止信号转给 easybackup，restic 有时间释放仓库锁（docs/02 §6）
-RUN for i in 1 2 3 4 5; do apk add --no-cache tini ca-certificates tzdata && exit 0; sleep 5; done; exit 1
+# apk upgrade：基础镜像发布之后修复的系统包（busybox、openssl 等）也装上，发布流水线的 Trivy 扫描按它们判断
+RUN for i in 1 2 3 4 5; do apk upgrade --no-cache && apk add --no-cache tini ca-certificates tzdata && exit 0; sleep 5; done; exit 1
 COPY --from=engines /out/restic /usr/local/bin/restic
 COPY --from=engines /out/rclone /usr/local/bin/rclone
 COPY --from=server /out/easybackup /usr/local/bin/easybackup

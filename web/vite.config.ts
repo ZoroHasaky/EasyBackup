@@ -21,6 +21,8 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // 界面上的时间按浏览器的时区显示，测试里的期望值是按北京时间写的。CI 的机器是 UTC，固定成同一个时区
+    env: { TZ: 'Asia/Shanghai' },
     // 测试里样式文件默认当作空文件。设计变量是从 tokens.css 的原文解析的（src/theme/tokens.ts），要读到内容
     css: { include: [/\/styles\/tokens\.css/] },
   },

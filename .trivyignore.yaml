@@ -1,0 +1,27 @@
+# Trivy 的例外（发布流水线 release.yml 遇到可修复的高危漏洞会中止发布）。
+# 只放 restic、rclone 官方二进制里的问题：它们是上游用 Go 编译好的发布包，我们不自己编译（docs/02 §3），
+# 修复要等上游发新版本。每条都限定路径，并设了到期时间：到期后重新扫描，有新版本就升级（Dockerfile 的 RESTIC_VERSION、RCLONE_VERSION）。
+# EasyBackup 自己的二进制和系统包不放例外。
+vulnerabilities:
+  # golang.org/x/net、Go 标准库 1.27.4：IDNA 转换没有限制长度、恶意后端返回大量响应头、
+  # Content-Type / Content-Disposition 解析、HTTPS 代理。restic 0.20.0 是最新版（2026-11-19）
+  - id: CVE-2026-97044
+    paths: ["usr/local/bin/restic", "usr/local/bin/rclone"]
+    expired_at: 2027-01-31
+    statement: 上游 restic 0.20.0、rclone 1.76.1 是最新版本，还没有用修复后的 Go 和 x/net 重新发布
+  - id: CVE-2026-97047
+    paths: ["usr/local/bin/restic", "usr/local/bin/rclone"]
+    expired_at: 2027-01-31
+    statement: 同上
+  - id: CVE-2026-97048
+    paths: ["usr/local/bin/restic"]
+    expired_at: 2027-01-31
+    statement: 同上
+  - id: CVE-2026-97049
+    paths: ["usr/local/bin/restic"]
+    expired_at: 2027-01-31
+    statement: 同上
+  - id: CVE-2026-97053
+    paths: ["usr/local/bin/restic"]
+    expired_at: 2027-01-31
+    statement: 同上

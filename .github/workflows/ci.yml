@@ -105,5 +105,6 @@ jobs:
           image-ref: easybackup:ci
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
           exit-code: "0"
           format: table
