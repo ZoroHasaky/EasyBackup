@@ -82,3 +82,7 @@ docker compose up -d --build
 ```
 
 国内网络可以在 `.env` 里设置 `GOPROXY=https://goproxy.cn,direct` 和 `ALPINE_MIRROR=mirrors.aliyun.com`。
+
+## 许可证
+
+[MIT](LICENSE)。镜像里带的 restic 是 BSD-2-Clause，rclone 是 MIT；可选的 OpenList 是 AGPL-3.0，作为独立的容器运行，不打包进 EasyBackup 的镜像。
