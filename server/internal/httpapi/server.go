@@ -161,6 +161,8 @@ func NewRouter(s *Server, trustedProxies []netip.Prefix) http.Handler {
 		// 实时推送是长连接的流，不经过生成的代码
 		api.Get("/events", s.eventsHandler)
 		api.Get("/openapi.yaml", openapiHandler)
+		// 下载快照是流式的压缩包，也不经过生成的代码
+		api.Get("/repositories/{id}/snapshots/{sid}/download", s.downloadHandler)
 		strict := NewStrictHandlerWithOptions(s, []StrictMiddlewareFunc{s.authMiddleware}, StrictHTTPServerOptions{
 			// 请求体解析失败：超过大小限制时是 413，其余是 400
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {

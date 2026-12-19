@@ -569,6 +569,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/repositories/{id}/snapshots/{sid}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 把快照下载成一个压缩包
+         * @description restic dump --archive，边从仓库读取边发给浏览器，不在本机落盘，事先不知道大小（docs/03 §6.1）。
+         *     包里是快照的全部文件，路径与快照里的一致（sources/photos/…），解压即可，不需要 EasyBackup 或 restic。
+         *     不进队列：下载期间拿着仓库锁，这个仓库的其他操作排队等待；仓库正在运行别的操作时 409 repository_busy。
+         *     开始传输后出错（仓库读取失败、连接断开）只能断开连接，浏览器显示下载失败。
+         *     服务端手写实现，不经过生成的代码（oapi-codegen.yaml 里排除）。
+         */
+        get: operations["downloadSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repositories/{id}/recovery-kit": {
         parameters: {
             query?: never;
@@ -2573,6 +2601,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Run"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    downloadSnapshot: {
+        parameters: {
+            query?: {
+                /** @description zip 在 Windows、macOS 上可以直接打开；tar 保留属主、权限和符号链接 */
+                format?: "zip" | "tar";
+                /**
+                 * @description 只检查能不能开始下载（快照存在、仓库没有在运行别的操作），能时返回 204，不传输数据。
+                 *     Web 界面用链接触发浏览器下载，出错时看不到错误体，所以先检查一次。
+                 */
+                check?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description restic 的快照 ID（完整的 64 位十六进制） */
+                sid: components["parameters"]["SnapshotId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 压缩包。文件名是 <任务名>-<快照时间>-<快照短 ID>.zip */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                    "application/x-tar": string;
+                };
+            };
+            /** @description check=true 时：可以开始下载 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

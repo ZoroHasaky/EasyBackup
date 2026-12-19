@@ -8,3 +8,6 @@ generate:
 output-options:
   # 只出现在实时推送里的类型没有被任何接口引用，也要生成
   skip-prune: true
+  # 手写实现的接口（download.go）：响应是流式的压缩包，要等 restic 开始输出才写响应头
+  exclude-operation-ids:
+    - downloadSnapshot

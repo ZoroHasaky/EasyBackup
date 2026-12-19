@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -285,5 +287,134 @@ func TestUnreachableHint(t *testing.T) {
 	errors.As(s.unreachable(&storage.Storage{Type: storage.TypeOpenList}, errors.New("connection refused")), &e)
 	if _, ok := e.Details["hint"]; ok {
 		t.Errorf("hint without 403: %+v", e)
+	}
+}
+
+// 下载：真实的 restic 从测试端点读出快照，打成 zip 和 tar，内容与源文件一致（docs/03 §6.1）。
+func TestDownload(t *testing.T) {
+	endpoints(t)
+	ctx := context.Background()
+	f := newFixture(t)
+	st, err := f.storages.Create(ctx, &storage.Storage{Name: "s3", Type: storage.TypeS3, Config: storage.Config{Preset: "minio",
+		Endpoint: "http://127.0.0.1:19000", Bucket: "eb-test", AccessKey: "eb-test-key"}, Secret: storage.Secret{SecretKey: "eb-test-secret-123"}, BasePath: "it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _, err := f.svc.Create(ctx, CreateRequest{Name: "dl", StorageID: st.ID, Path: "dl-" + strings.ReplaceAll(time.Now().Format("150405.000"), ".", "-"), Password: GeneratePassword()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "photos")
+	if err := os.MkdirAll(filepath.Join(src, "2024"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"说明.txt": "家里的照片\n", "2024/a.bin": strings.Repeat("x", 300000)}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(src, filepath.FromSlash(name)), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := f.svc.Open(ctx, r.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Session.Repo.Backup(ctx, restic.BackupRequest{Paths: []string{src}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.RefreshSnapshots(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	snaps, _ := f.svc.RepositorySnapshots(ctx, r.ID)
+	if len(snaps) != 1 {
+		t.Fatalf("snapshots %d", len(snaps))
+	}
+	sn := snaps[0]
+
+	var buf bytes.Buffer
+	var filename string
+	err = f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: sn.ID, PlanName: "照片", Format: restic.ArchiveZip},
+		func(name string) { filename = name }, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(filename, "照片-") || !strings.HasSuffix(filename, "-"+sn.ShortID+".zip") {
+		t.Fatalf("filename %q", filename)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, zf := range zr.File {
+		if zf.FileInfo().IsDir() {
+			continue
+		}
+		rc, _ := zf.Open()
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		// 包里的路径是快照里的绝对路径去掉开头的 /（Windows 上盘符变成一级目录）
+		for name := range files {
+			if strings.HasSuffix(zf.Name, "/photos/"+name) {
+				got[name] = string(b)
+			}
+		}
+	}
+	for name, body := range files {
+		if got[name] != body {
+			t.Errorf("%s: got %d bytes, want %d", name, len(got[name]), len(body))
+		}
+	}
+
+	buf.Reset()
+	if err := f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: sn.ID, Format: restic.ArchiveTar}, func(name string) { filename = name }, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(filename, "snapshot-") || !strings.HasSuffix(filename, ".tar") {
+		t.Fatalf("tar filename %q", filename)
+	}
+	tr := tar.NewReader(&buf)
+	n := 0
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if h.Typeflag == tar.TypeReg {
+			n++
+		}
+	}
+	if n != len(files) {
+		t.Fatalf("tar has %d files", n)
+	}
+
+	// 仓库正在运行别的操作时不能下载；格式、快照 ID 不对时 400
+	release, _ := f.engine.TryLock("repo:" + r.ID)
+	if err := f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: sn.ID, Format: restic.ArchiveZip}, func(string) {}, io.Discard); !errors.Is(err, ErrBusy) {
+		t.Fatalf("busy: %v", err)
+	}
+	release()
+	called := false
+	if err := f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: sn.ID, Format: restic.ArchiveZip, CheckOnly: true}, func(string) { called = true }, io.Discard); err != nil || called {
+		t.Fatalf("check only: %v called=%v", err, called)
+	}
+	if err := f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: sn.ID, Format: "rar"}, func(string) {}, io.Discard); code(err) != apierr.CodeBadRequest {
+		t.Fatalf("format: %v", err)
+	}
+	if err := f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: "latest", Format: restic.ArchiveZip}, func(string) {}, io.Discard); code(err) != apierr.CodeBadRequest {
+		t.Fatalf("latest: %v", err)
+	}
+	if err := f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: strings.Repeat("0", 64), Format: restic.ArchiveZip}, func(string) {}, io.Discard); !errors.Is(err, ErrSnapshotNotFound) {
+		t.Fatalf("unknown snapshot: %v", err)
+	}
+}
+
+func TestDownloadName(t *testing.T) {
+	sn := Snapshot{ShortID: "1a2b3c4d", Time: time.Date(2026, 12, 18, 3, 0, 0, 0, time.Local)}
+	if got := downloadName(`照片/a:b`, sn, "zip"); got != "照片_a_b-20261218-030000-1a2b3c4d.zip" {
+		t.Fatalf("%q", got)
+	}
+	if got := downloadName(" ", sn, "tar"); got != "snapshot-20261218-030000-1a2b3c4d.tar" {
+		t.Fatalf("%q", got)
 	}
 }

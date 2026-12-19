@@ -18,3 +18,5 @@ backup-partial: 3
 cat-config-rclone-401: 1
 cat-config-rclone-refused: 1
 cat-config-s3-denied: 1
+dump: 0
+dump-missing: 1

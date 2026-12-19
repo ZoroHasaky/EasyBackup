@@ -133,6 +133,7 @@ export default {
     pinDone: '已锁定。快照 ID 变成了 {id}',
     unpinDone: '已取消锁定。快照 ID 变成了 {id}',
     restore: '恢复',
+    download: '下载压缩包',
     deleteTitle: '删除快照',
     deleteConfirm: '确定删除 {time} 的快照 {id} 吗？删除后无法找回；占用的空间在下一次清理时回收。',
     deleted: '已删除快照',
@@ -569,6 +570,14 @@ export default {
     verifyHelp: '恢复完再读一遍写出的文件，与仓库里的内容核对（restic restore --verify），会多花一些时间',
     start: '开始恢复',
     queued: '已开始恢复，恢复排在队列最前面',
+  },
+  download: {
+    title: '下载快照',
+    format: '格式',
+    zipHelp: 'ZIP：Windows、macOS 上可以直接打开',
+    tarHelp: 'TAR：保留属主、权限和符号链接，适合在 Linux、NAS 上解压',
+    help: '压缩包里是这个快照的全部文件，目录结构与快照里一致（sources/…），解压即可，不需要 EasyBackup。压缩包是边从仓库读取边生成的，下载时看不到总大小；下载期间这个仓库的其他操作会排队等待。',
+    start: '开始下载',
   },
   overview: {
     empty: '还没有备份任务',

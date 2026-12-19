@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"easybackup/internal/apierr"
@@ -211,6 +213,111 @@ func (s *Service) restore(ctx context.Context, run *engine.Run, req RestoreReque
 		run.Logf("restored %d files, %d bytes (%d files unchanged and skipped)", sum.Restore.FilesRestored, sum.Restore.BytesRestored, sum.Restore.FilesSkipped)
 	}
 	return engine.Result{SnapshotID: req.SnapshotID, Summary: sum}
+}
+
+// ---- 下载（docs/03 §6.1） ----
+
+// DownloadRequest 是下载一个快照的参数。
+type DownloadRequest struct {
+	RepositoryID string
+	SnapshotID   string
+	PlanName     string
+	// Format 是 restic.ArchiveZip 或 restic.ArchiveTar
+	Format string
+	// CheckOnly 只检查能不能开始（快照存在、仓库空闲），不连接仓库、不调用 start
+	CheckOnly bool
+}
+
+// Download 把快照打成压缩包写到 w，边从仓库读取边写，不在本机落盘。不进队列：直接拿仓库锁，
+// 下载期间这个仓库的备份、清理等操作排队等待；仓库正在运行别的操作时返回 ErrBusy。
+// start 在开始读取前调用一次，参数是下载的文件名，调用方在这时写响应头。
+func (s *Service) Download(ctx context.Context, req DownloadRequest, start func(filename string), w io.Writer) error {
+	if req.Format != restic.ArchiveZip && req.Format != restic.ArchiveTar {
+		return apierr.BadRequest("format must be zip or tar").WithDetails(map[string]any{"field": "format"})
+	}
+	if err := s.snapshotExists(ctx, req.RepositoryID, req.SnapshotID); err != nil {
+		return err
+	}
+	row, err := s.db.Queries().GetSnapshot(ctx, store.GetSnapshotParams{RepositoryID: req.RepositoryID, SnapshotID: req.SnapshotID})
+	if err != nil {
+		return err
+	}
+	sn := decodeSnapshot(row)
+	locks, err := s.LocksOf(ctx, req.RepositoryID)
+	if err != nil {
+		return err
+	}
+	release, ok := s.engine.TryLock(locks...)
+	if !ok {
+		return ErrBusy
+	}
+	defer release()
+	if req.CheckOnly {
+		return nil
+	}
+	c, err := s.Open(ctx, req.RepositoryID, nil)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	// 在 restic 输出第一个字节时才写响应头：restic 连不上仓库、找不到快照时还能返回错误
+	lw := &lazyWriter{w: w, start: func() { start(downloadName(req.PlanName, sn, req.Format)) }}
+	s.log.Info("snapshot download started", "repository", req.RepositoryID, "snapshot", req.SnapshotID, "format", req.Format)
+	err = c.Session.Repo.Dump(ctx, req.SnapshotID, req.Format, lw)
+	if err != nil {
+		if !lw.started {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return s.unreachable(c.Storage, err)
+		}
+		s.log.Warn("snapshot download interrupted", "repository", req.RepositoryID, "snapshot", req.SnapshotID, "bytes", lw.n, "err", s.redact(err.Error()))
+		return &DownloadInterrupted{Err: err}
+	}
+	if !lw.started {
+		// restic 成功时总会输出压缩包的结尾，这里只是保证响应头一定写出
+		lw.start()
+	}
+	s.log.Info("snapshot download finished", "repository", req.RepositoryID, "snapshot", req.SnapshotID, "bytes", lw.n)
+	return nil
+}
+
+// DownloadInterrupted 表示已经开始写响应后下载中断了（客户端断开、仓库读取出错），不能再返回错误响应。
+type DownloadInterrupted struct{ Err error }
+
+func (e *DownloadInterrupted) Error() string { return "download interrupted: " + e.Err.Error() }
+func (e *DownloadInterrupted) Unwrap() error { return e.Err }
+
+// downloadName 是下载的文件名：<任务名>-<快照时间>-<快照短 ID>.zip，任务名保留中文。
+func downloadName(planName string, sn Snapshot, format string) string {
+	name := strings.Map(func(r rune) rune {
+		if r < 0x20 || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, strings.TrimSpace(planName))
+	if name == "" {
+		name = "snapshot"
+	}
+	return fmt.Sprintf("%s-%s-%s.%s", name, sn.Time.Local().Format("20060102-150405"), sn.ShortID, format)
+}
+
+// lazyWriter 在第一次写入前调用 start。
+type lazyWriter struct {
+	w       io.Writer
+	start   func()
+	started bool
+	n       int64
+}
+
+func (l *lazyWriter) Write(p []byte) (int, error) {
+	if !l.started {
+		l.started = true
+		l.start()
+	}
+	n, err := l.w.Write(p)
+	l.n += int64(n)
+	return n, err
 }
 
 // ---- 维护（docs/03 §7） ----

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,6 +33,15 @@ func fakeRestic(name string) int {
 	if name == "sleep" {
 		time.Sleep(time.Minute)
 		return 0
+	}
+	if name == "dump-endless" {
+		// 一直输出，直到管道被关闭（下载的客户端断开）
+		buf := make([]byte, 64*1024)
+		for {
+			if _, err := os.Stdout.Write(buf); err != nil {
+				return 1
+			}
+		}
 	}
 	out, _ := os.ReadFile(filepath.Join(dir, name+".stdout"))
 	errOut, _ := os.ReadFile(filepath.Join(dir, name+".stderr"))
@@ -263,6 +273,53 @@ func TestOtherCommands(t *testing.T) {
 	if _, err := r.Snapshots(ctx, SnapshotFilter{}); ExitCode(err) != ExitNoRepo {
 		t.Fatalf("snapshots without repo: %v", err)
 	}
+}
+
+func TestDump(t *testing.T) {
+	ctx := context.Background()
+	r, argsFile := fakeRepo(t, "dump")
+	var out strings.Builder
+	if err := r.Dump(ctx, "2ff3ffac", ArchiveZip, &out); err != nil {
+		t.Fatal(err)
+	}
+	// 标准输出原样写出，不按行处理
+	if want, _ := os.ReadFile(filepath.Join("testdata", "dump.stdout")); out.String() != string(want) {
+		t.Fatalf("output %q", out.String())
+	}
+	if args, _ := readArgs(t, argsFile); !slices.Equal(args, []string{"--json", "dump", "--archive", "zip", "--", "2ff3ffac", "/"}) {
+		t.Fatalf("dump args %q", args)
+	}
+	if err := r.Dump(ctx, "2ff3ffac", "rar", &out); err == nil {
+		t.Fatal("unknown format accepted")
+	}
+
+	r, _ = fakeRepo(t, "dump-missing")
+	if err := r.Dump(ctx, "0123456789", ArchiveTar, io.Discard); ExitCode(err) != 1 || !strings.Contains(err.Error(), "failed to find snapshot") {
+		t.Fatalf("missing snapshot: %v", err)
+	}
+
+	// 写出错（客户端断开）时结束 restic，返回写入的错误
+	r, _ = fakeRepo(t, "dump-endless")
+	errGone := errors.New("client gone")
+	start := time.Now()
+	err := r.Dump(ctx, "2ff3ffac", ArchiveZip, &failAfter{n: 1 << 20, err: errGone})
+	if !errors.Is(err, errGone) || time.Since(start) > 10*time.Second {
+		t.Fatalf("err %v after %v", err, time.Since(start))
+	}
+}
+
+// failAfter 写满 n 字节后返回 err。
+type failAfter struct {
+	n   int
+	err error
+}
+
+func (f *failAfter) Write(p []byte) (int, error) {
+	if f.n <= 0 {
+		return 0, f.err
+	}
+	f.n -= len(p)
+	return len(p), nil
 }
 
 func TestS3Options(t *testing.T) {

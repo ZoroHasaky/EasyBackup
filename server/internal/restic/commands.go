@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 )
@@ -388,6 +389,21 @@ func (r *Repo) Restore(ctx context.Context, req RestoreRequest) (*RestoreSummary
 		return nil
 	})
 	return summary, err
+}
+
+// 压缩包格式（restic dump --archive）
+const (
+	ArchiveZip = "zip"
+	ArchiveTar = "tar"
+)
+
+// Dump 把快照里的全部文件打成一个压缩包写到 w（restic dump --archive <format> <快照> /）。
+// 包里的路径与快照里的一致（sources/photos/...）。
+func (r *Repo) Dump(ctx context.Context, snapshotID, format string, w io.Writer) error {
+	if format != ArchiveZip && format != ArchiveTar {
+		return fmt.Errorf("dump: unknown archive format %q", format)
+	}
+	return r.Runner.Stream(ctx, r.Env, append(r.Opts.args(), "dump", "--archive", format, "--", snapshotID, "/"), w)
 }
 
 // Check 校验仓库。readPercent 大于 0 时抽样读取这个比例的数据包（--read-data-subset）。

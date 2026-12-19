@@ -17,6 +17,7 @@ import { api, toApiError } from '@/api/client'
 import { errorMessage } from '@/api/errors'
 import type { components } from '@/api/schema'
 import ManageShell from '@/components/ManageShell.vue'
+import DownloadDialog from '@/components/DownloadDialog.vue'
 import RestoreDialog from '@/components/RestoreDialog.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import RoundIconButton from '@/components/ui/RoundIconButton.vue'
@@ -46,6 +47,7 @@ const loading = ref(true)
 const loadError = ref('')
 const shown = ref(30)
 const restoring = ref<Snapshot>()
+const downloading = ref<Snapshot>()
 const busy = ref<string>()
 const saving = ref(false)
 const form = reactive({
@@ -492,6 +494,15 @@ const planLabel = (s: Snapshot) =>
                 @click="restoring = s"
               />
               <RoundIconButton
+                icon="download"
+                :label="t('snapshot.download')"
+                variant="plain"
+                :size="32"
+                :icon-size="16"
+                :data-test="`download-${s.shortId}`"
+                @click="downloading = s"
+              />
+              <RoundIconButton
                 :icon="s.pinned ? 'lock_open' : 'lock'"
                 :label="s.pinned ? t('snapshot.unpin') : t('snapshot.pin')"
                 variant="plain"
@@ -519,6 +530,7 @@ const planLabel = (s: Snapshot) =>
       </section>
     </template>
     <RestoreDialog :snapshot="restoring" @close="restoring = undefined" />
+    <DownloadDialog :snapshot="downloading" @close="downloading = undefined" />
   </ManageShell>
 </template>
 

@@ -8,6 +8,7 @@ import { errorMessage } from '@/api/errors'
 import type { components } from '@/api/schema'
 import PageHeader from '@/components/PageHeader.vue'
 import PlanDialog from '@/components/PlanDialog.vue'
+import DownloadDialog from '@/components/DownloadDialog.vue'
 import RestoreDialog from '@/components/RestoreDialog.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import RoundIconButton from '@/components/ui/RoundIconButton.vue'
@@ -44,6 +45,7 @@ const shown = ref(20)
 const dialog = ref(false)
 const busy = ref<string>()
 const restoring = ref<Snapshot>()
+const downloading = ref<Snapshot>()
 
 const channelNames = ref<Record<string, string>>({})
 // 通知：渠道名和事件；已删除的渠道不列出
@@ -397,6 +399,15 @@ function lastLabel(p: Plan): string {
                     @click="restoring = s"
                   />
                   <RoundIconButton
+                    icon="download"
+                    :label="t('snapshot.download')"
+                    variant="plain"
+                    :size="32"
+                    :icon-size="16"
+                    :data-test="`download-${s.shortId}`"
+                    @click="downloading = s"
+                  />
+                  <RoundIconButton
                     :icon="s.pinned ? 'lock_open' : 'lock'"
                     :label="s.pinned ? t('snapshot.unpin') : t('snapshot.pin')"
                     variant="plain"
@@ -428,6 +439,7 @@ function lastLabel(p: Plan): string {
     </div>
   </div>
   <RestoreDialog :snapshot="restoring" @close="restoring = undefined" />
+  <DownloadDialog :snapshot="downloading" @close="downloading = undefined" />
   <PlanDialog
     v-if="plan"
     v-model:show="dialog"

@@ -125,6 +125,32 @@ type Handler func(line []byte) error
 // 标准输出逐行交给 onStdout（为空时丢弃）；标准错误里的 JSON 消息（error、exit_error）在这里解析。
 // 返回 nil 表示退出码为 0；退出码为 3 时返回 *Error{Code: 3}，由调用方决定算不算成功。
 func (r *Runner) Run(ctx context.Context, env Env, args []string, onStdout Handler) error {
+	return r.run(ctx, env, args, func(stdout io.Reader) error {
+		var handlerErr error
+		sc := newScanner(stdout)
+		for sc.Scan() {
+			if onStdout == nil || handlerErr != nil {
+				continue
+			}
+			if err := onStdout(sc.Bytes()); err != nil {
+				handlerErr = err
+			}
+		}
+		return handlerErr
+	}, false)
+}
+
+// Stream 执行一条输出原始数据的命令（dump），标准输出原样写到 w。
+// 写 w 出错（下载的客户端断开）时结束 restic，返回写入的错误。
+func (r *Runner) Stream(ctx context.Context, env Env, args []string, w io.Writer) error {
+	return r.run(ctx, env, args, func(stdout io.Reader) error {
+		_, err := io.Copy(w, stdout)
+		return err
+	}, true)
+}
+
+// run 启动 restic，consume 读完标准输出。stopOnErr 为 true 时 consume 出错就结束进程，并返回这个错误。
+func (r *Runner) run(ctx context.Context, env Env, args []string, consume func(io.Reader) error, stopOnErr bool) error {
 	cmd := exec.Command(r.Path, append([]string{"--json"}, args...)...) // #nosec G204 -- 固定的 restic 可执行文件，参数数组，不经过 shell
 	cmd.Env = env.environ()
 	cmd.Dir = env.Home
@@ -167,15 +193,12 @@ func (r *Runner) Run(ctx context.Context, env Env, args []string, onStdout Handl
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		sc := newScanner(stdout)
-		for sc.Scan() {
-			if onStdout == nil || handlerErr != nil {
-				continue
-			}
-			if err := onStdout(sc.Bytes()); err != nil {
-				handlerErr = err
-			}
+		handlerErr = consume(stdout)
+		if handlerErr != nil && stopOnErr {
+			_ = cmd.Process.Kill()
 		}
+		// 读完剩下的输出，restic 不会因为管道写满而卡住
+		_, _ = io.Copy(io.Discard, stdout)
 	}()
 	var ee exitError
 	var tail tailLines
@@ -202,6 +225,9 @@ func (r *Runner) Run(ctx context.Context, env Env, args []string, onStdout Handl
 	mu.Unlock()
 	if wasCanceled {
 		return ErrCanceled
+	}
+	if stopOnErr && handlerErr != nil {
+		return handlerErr
 	}
 	if waitErr != nil {
 		var xe *exec.ExitError

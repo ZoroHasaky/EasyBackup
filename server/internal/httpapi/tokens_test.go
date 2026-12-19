@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 // bearer 用 API 令牌发请求，不带 Cookie。
@@ -111,5 +113,40 @@ func TestOpenAPISpec(t *testing.T) {
 	rec := ts.do(http.MethodGet, "/api/v1/openapi.yaml", "", "")
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "openapi: 3.1.0") || !strings.Contains(rec.Body.String(), "/tokens:") {
 		t.Fatalf("spec: %d %.80s", rec.Code, rec.Body)
+	}
+}
+
+// 下载快照：认证、参数校验和错误体（真实的下载在 repository 包的 TestDownload 里测）。
+func TestDownloadErrors(t *testing.T) {
+	ts := newTestServer(t)
+	ts.setup(t)
+	sid := strings.Repeat("ab", 32)
+	base := "/api/v1/repositories/" + uuid.NewString() + "/snapshots/"
+	if rec := ts.do(http.MethodGet, base+sid+"/download", "", ""); rec.Code != http.StatusNotFound || errorCode(t, rec) != "not_found" {
+		t.Fatalf("unknown snapshot: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, base+sid+"/download?check=true", "", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("check unknown snapshot: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, base+"latest/download", "", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("latest: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, base+sid+"/download?format=rar", "", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("format: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.do(http.MethodGet, "/api/v1/repositories/x/snapshots/"+sid+"/download", "", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad id: %d %s", rec.Code, rec.Body)
+	}
+	ts.cookie = nil
+	if rec := ts.do(http.MethodGet, base+sid+"/download", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no session: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestContentDisposition(t *testing.T) {
+	got := contentDisposition("照片-20261218-030000-1a2b3c4d.zip")
+	want := `attachment; filename="__-20261218-030000-1a2b3c4d.zip"; filename*=UTF-8''%E7%85%A7%E7%89%87-20261218-030000-1a2b3c4d.zip`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }

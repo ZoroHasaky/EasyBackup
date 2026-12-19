@@ -666,6 +666,56 @@ paths:
                 $ref: "#/components/schemas/Run"
         default:
           $ref: "#/components/responses/Error"
+  /repositories/{id}/snapshots/{sid}/download:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/SnapshotId"
+    get:
+      tags: [snapshots]
+      operationId: downloadSnapshot
+      summary: 把快照下载成一个压缩包
+      description: |
+        restic dump --archive，边从仓库读取边发给浏览器，不在本机落盘，事先不知道大小（docs/03 §6.1）。
+        包里是快照的全部文件，路径与快照里的一致（sources/photos/…），解压即可，不需要 EasyBackup 或 restic。
+        不进队列：下载期间拿着仓库锁，这个仓库的其他操作排队等待；仓库正在运行别的操作时 409 repository_busy。
+        开始传输后出错（仓库读取失败、连接断开）只能断开连接，浏览器显示下载失败。
+        服务端手写实现，不经过生成的代码（oapi-codegen.yaml 里排除）。
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [zip, tar]
+            default: zip
+          description: zip 在 Windows、macOS 上可以直接打开；tar 保留属主、权限和符号链接
+        - name: check
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: |
+            只检查能不能开始下载（快照存在、仓库没有在运行别的操作），能时返回 204，不传输数据。
+            Web 界面用链接触发浏览器下载，出错时看不到错误体，所以先检查一次。
+      responses:
+        "200":
+          description: 压缩包。文件名是 <任务名>-<快照时间>-<快照短 ID>.zip
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+            application/x-tar:
+              schema:
+                type: string
+                format: binary
+        "204":
+          description: check=true 时：可以开始下载
+        default:
+          $ref: "#/components/responses/Error"
   /repositories/{id}/recovery-kit:
     parameters:
       - $ref: "#/components/parameters/Id"

@@ -72,6 +72,16 @@ echo "$runs" | jq '.[] | {repositoryId, status, snapshotId, error}'
 curl -s -H "Authorization: Bearer $TOKEN" $EB/runs/<运行 ID>/log
 ```
 
+**把一个快照下载成压缩包**
+
+快照 ID 是完整的 64 位，从 `GET /repositories/{id}/snapshots` 或 `GET /plans/{id}/snapshots` 里取。`format` 是 `zip`（默认）或 `tar`，`-OJ` 用服务端给的文件名保存：
+
+```bash
+curl -fOJ -H "Authorization: Bearer $TOKEN" "$EB/repositories/<仓库 ID>/snapshots/<快照 ID>/download?format=tar"
+```
+
+仓库正在运行别的操作时返回 409 `repository_busy`。开始传输后出错只能断开连接，curl 报错退出，得到的文件不完整。
+
 ## 错误
 
 出错时返回统一的 JSON：

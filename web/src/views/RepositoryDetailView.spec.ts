@@ -123,6 +123,46 @@ describe('RepositoryDetailView', () => {
     })
   })
 
+  it('downloads a snapshot as a zip after checking the repository is free', async () => {
+    const calls = mockApi(
+      routes({
+        [`GET /repositories/${RID}/snapshots/${SID}/download`]: () => new Response(null, { status: 204 }),
+      }),
+    )
+    const clicked: string[] = []
+    const spy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(this.getAttribute('href') ?? '')
+    })
+    await mountView(RepositoryDetailView, `/repositories/${RID}`)
+    await click('[data-test="download-aaaaaaaa"]')
+    expect($('[data-test="download-size"]')?.textContent).toContain('3.0 MB')
+    await click('[data-test="format-tar"]')
+    expect($('[data-test="format-help"]')?.textContent).toContain('符号链接')
+    await click('[data-test="start-download"]')
+    const check = new URL(calls.find((r) => r.url.includes('/download'))!.url)
+    expect(check.searchParams.get('check')).toBe('true')
+    expect(check.searchParams.get('format')).toBe('tar')
+    expect(clicked).toEqual([`/api/v1/repositories/${RID}/snapshots/${SID}/download?format=tar`])
+    spy.mockRestore()
+  })
+
+  it('shows why a download cannot start', async () => {
+    mockApi(
+      routes({
+        [`GET /repositories/${RID}/snapshots/${SID}/download`]: () => apiError(409, 'repository_busy'),
+      }),
+    )
+    const spy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    await mountView(RepositoryDetailView, `/repositories/${RID}`)
+    await click('[data-test="download-aaaaaaaa"]')
+    await click('[data-test="start-download"]')
+    expect($('[data-test="download-dialog"] [data-test="error"]')?.textContent).toContain('正在运行别的操作')
+    expect(spy).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
   it('restores to a new directory and opens the run', async () => {
     const calls = mockApi(
       routes({
