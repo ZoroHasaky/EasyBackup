@@ -389,9 +389,16 @@ func TestDownload(t *testing.T) {
 	}
 
 	// 仓库正在运行别的操作时不能下载；格式、快照 ID 不对时 400
+	// 锁很快释放时等它（备份后的统计刷新）；一直拿不到时 ErrBusy
 	release, _ := f.engine.TryLock("repo:" + r.ID)
-	if err := f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: sn.ID, Format: restic.ArchiveZip}, func(string) {}, io.Discard); !errors.Is(err, ErrBusy) {
-		t.Fatalf("busy: %v", err)
+	go func() { time.Sleep(time.Second); release() }()
+	if err := f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: sn.ID, Format: restic.ArchiveZip, CheckOnly: true}, func(string) {}, io.Discard); err != nil {
+		t.Fatalf("lock released after a second: %v", err)
+	}
+	release, _ = f.engine.TryLock("repo:" + r.ID)
+	start := time.Now()
+	if err := f.svc.Download(ctx, DownloadRequest{RepositoryID: r.ID, SnapshotID: sn.ID, Format: restic.ArchiveZip}, func(string) {}, io.Discard); !errors.Is(err, ErrBusy) || time.Since(start) < downloadLockWait {
+		t.Fatalf("busy: %v after %v", err, time.Since(start))
 	}
 	release()
 	called := false

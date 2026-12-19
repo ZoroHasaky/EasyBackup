@@ -228,8 +228,11 @@ type DownloadRequest struct {
 	CheckOnly bool
 }
 
+// downloadLockWait 是下载前等仓库锁的时间，超过后返回 ErrBusy。
+const downloadLockWait = 15 * time.Second
+
 // Download 把快照打成压缩包写到 w，边从仓库读取边写，不在本机落盘。不进队列：直接拿仓库锁，
-// 下载期间这个仓库的备份、清理等操作排队等待；仓库正在运行别的操作时返回 ErrBusy。
+// 下载期间这个仓库的备份、清理等操作排队等待；仓库正在运行别的操作、等 downloadLockWait 还拿不到时返回 ErrBusy。
 // start 在开始读取前调用一次，参数是下载的文件名，调用方在这时写响应头。
 func (s *Service) Download(ctx context.Context, req DownloadRequest, start func(filename string), w io.Writer) error {
 	if req.Format != restic.ArchiveZip && req.Format != restic.ArchiveTar {
@@ -247,8 +250,14 @@ func (s *Service) Download(ctx context.Context, req DownloadRequest, start func(
 	if err != nil {
 		return err
 	}
-	release, ok := s.engine.TryLock(locks...)
+	// 备份结束后后台还会刷新几秒统计，也拿着仓库锁：等一会儿再判断仓库是否忙
+	lockCtx, cancel := context.WithTimeout(ctx, downloadLockWait)
+	release, ok := s.engine.Lock(lockCtx, locks...)
+	cancel()
 	if !ok {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return ErrBusy
 	}
 	defer release()

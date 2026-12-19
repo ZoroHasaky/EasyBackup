@@ -677,7 +677,7 @@ paths:
       description: |
         restic dump --archive，边从仓库读取边发给浏览器，不在本机落盘，事先不知道大小（docs/03 §6.1）。
         包里是快照的全部文件，路径与快照里的一致（sources/photos/…），解压即可，不需要 EasyBackup 或 restic。
-        不进队列：下载期间拿着仓库锁，这个仓库的其他操作排队等待；仓库正在运行别的操作时 409 repository_busy。
+        不进队列：下载期间拿着仓库锁，这个仓库的其他操作排队等待。开始前最多等 15 秒仓库锁，仓库正在运行别的操作时 409 repository_busy。
         开始传输后出错（仓库读取失败、连接断开）只能断开连接，浏览器显示下载失败。
         服务端手写实现，不经过生成的代码（oapi-codegen.yaml 里排除）。
       parameters:
