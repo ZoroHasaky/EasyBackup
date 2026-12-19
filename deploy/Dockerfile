@@ -58,11 +58,12 @@ RUN set -eux; \
     echo "${rclone_sha}  rclone.zip" | sha256sum -c -; \
     unzip -q rclone.zip; install -m 0755 "rclone-v${RCLONE_VERSION}-linux-${arch}/rclone" /out/rclone
 
-FROM alpine:3.23
+FROM alpine:3.23 AS runtime
 ARG ALPINE_MIRROR=
 RUN if [ -n "$ALPINE_MIRROR" ]; then sed -i "s#dl-cdn.alpinelinux.org#$ALPINE_MIRROR#g" /etc/apk/repositories; fi
 # tini 做 1 号进程，把停止信号转给 easybackup，restic 有时间释放仓库锁（docs/02 §6）
-# apk upgrade：基础镜像发布之后修复的系统包（busybox、openssl 等）也装上，发布流水线的 Trivy 扫描按它们判断
+# apk upgrade：基础镜像发布之后修复的系统包（busybox、openssl 等）也装上，发布流水线的 Trivy 扫描按它们判断。
+# 构建缓存会留住上一次 upgrade 的结果，发布流水线对 runtime 这一段不用缓存（release.yml 的 no-cache-filters）
 RUN for i in 1 2 3 4 5; do apk upgrade --no-cache && apk add --no-cache tini ca-certificates tzdata && exit 0; sleep 5; done; exit 1
 COPY --from=engines /out/restic /usr/local/bin/restic
 COPY --from=engines /out/rclone /usr/local/bin/rclone

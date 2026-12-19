@@ -25,3 +25,8 @@ vulnerabilities:
     paths: ["usr/local/bin/restic"]
     expired_at: 2027-01-31
     statement: 同上
+  # Go 标准库 1.27.4，修复在 1.27.5（2026-12-20 发布 0.2.0 时扫出）。restic 0.20.0 仍是最新版
+  - id: CVE-2026-97050
+    paths: ["usr/local/bin/restic"]
+    expired_at: 2027-01-31
+    statement: 同上

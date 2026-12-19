@@ -13,7 +13,7 @@ rm -rf "$W" && mkdir -p "$W" && tar -xzf "$CI/easybackup-src.tar.gz" -C "$W"
 log "src: $(md5sum "$CI/easybackup-src.tar.gz" | cut -c1-12)"
 ok=0
 for i in 1 2 3 4 5; do
-  if sg docker -c "cd '$W' && docker buildx build --platform linux/amd64 --load -t easybackup:scan -f deploy/Dockerfile \
+  if sg docker -c "cd '$W' && docker buildx build --platform linux/amd64 --load -t easybackup:scan -f deploy/Dockerfile --no-cache-filter runtime \
     --build-arg GOPROXY=https://goproxy.cn,direct --build-arg ALPINE_MIRROR=mirrors.aliyun.com ." > "$W/build.log" 2>&1; then ok=1; break; fi
   log "build failed attempt=$i: $(tail -2 "$W/build.log" | tr '\n' ' ')"
   sleep 15

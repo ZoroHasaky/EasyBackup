@@ -81,6 +81,8 @@ jobs:
           tags: easybackup:release
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # 运行阶段每次重新 apk upgrade，装上最新修复的系统包（缓存里可能是上一个版本时的）
+          no-cache-filters: runtime
       - name: 冒烟检查
         run: bash scripts/smoke-image.sh easybackup:release "${{ needs.meta.outputs.version }}"
       # 发现可修复的高危漏洞时中止发布
@@ -120,6 +122,8 @@ jobs:
           tags: ${{ needs.meta.outputs.image_tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # 运行阶段每次重新 apk upgrade，装上最新修复的系统包（缓存里可能是上一个版本时的）
+          no-cache-filters: runtime
           labels: |
             org.opencontainers.image.title=EasyBackup
             org.opencontainers.image.description=面向家庭 NAS 的自托管备份（restic + rclone）
