@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: EasyBackup API
-  version: 0.2.0
+  version: 0.3.0
   summary: EasyBackup 服务端接口。唯一的接口定义，服务端和 Web 客户端的代码都由它生成（docs/03 §12）。
   description: |
     约定（docs/03 §12）：
