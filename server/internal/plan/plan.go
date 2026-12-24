@@ -77,6 +77,7 @@ type Plan struct {
 	Retention Retention
 	Targets   []Target
 	Notify    notify.Rule
+	Scrub     Scrub
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -93,6 +94,8 @@ type Input struct {
 	Targets   []string
 	// Notify 为 nil 时：新建用默认值，修改保持原值
 	Notify *notify.Rule
+	// Scrub 为 nil 时：新建是关闭的，修改保持原值（docs/05 §14.4）
+	Scrub *Scrub
 }
 
 // Service 管理备份任务。
@@ -202,6 +205,11 @@ func (s *Service) validate(ctx context.Context, in *Input) error {
 			return err
 		}
 	}
+	if in.Scrub != nil {
+		if err := s.validateScrub(in.Scrub, in.Targets); err != nil {
+			return err
+		}
+	}
 	if in.Notify != nil && s.Notify != nil {
 		return s.Notify.ValidateRule(ctx, in.Notify)
 	}
@@ -235,6 +243,7 @@ func (s *Service) decode(row store.Plan, targets []store.PlanTarget, names map[s
 		}
 	}
 	p.Notify = notify.ParseRule(row.NotifyJson)
+	p.Scrub = parseScrub(row.ScrubJson)
 	for _, t := range targets {
 		if t.PlanID == row.ID {
 			p.Targets = append(p.Targets, Target{RepositoryID: t.RepositoryID, RepositoryName: names[t.RepositoryID]})
@@ -332,13 +341,17 @@ func (s *Service) Create(ctx context.Context, in Input) (*Plan, error) {
 			rule.Channels = []string{}
 		}
 	}
+	scrub := Scrub{Cron: DefaultScrubCron}
+	if in.Scrub != nil {
+		scrub = *in.Scrub
+	}
 	id := uuid.NewString()
 	now := s.now().UnixMilli()
 	err := s.db.Tx(ctx, func(q *store.Queries) error {
 		if err := q.CreatePlan(ctx, store.CreatePlanParams{
 			ID: id, Name: in.Name, Enabled: boolInt(in.Enabled), SourcesJson: marshal(in.Sources), ExcludesJson: marshal(nonNil(in.Excludes)),
 			OptionsJson: marshal(in.Options), Cron: in.Cron, RetentionJson: marshal(in.Retention), NotifyJson: marshal(rule),
-			CreatedAt: now, UpdatedAt: now,
+			ScrubJson: marshal(scrub), CreatedAt: now, UpdatedAt: now,
 		}); err != nil {
 			return err
 		}
@@ -375,11 +388,19 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (*Plan, error
 			rule.Channels = []string{}
 		}
 	}
+	scrub := cur.Scrub
+	if in.Scrub != nil {
+		scrub = *in.Scrub
+	}
+	// 检查用的仓库被移出了目标：改用第一个目标（scrubTarget 也这样取，这里把设置一起改掉）
+	if scrub.RepositoryID != "" && !slices.Contains(in.Targets, scrub.RepositoryID) {
+		scrub.RepositoryID = ""
+	}
 	err = s.db.Tx(ctx, func(q *store.Queries) error {
 		if err := q.UpdatePlan(ctx, store.UpdatePlanParams{
 			Name: in.Name, Enabled: boolInt(in.Enabled), SourcesJson: marshal(in.Sources), ExcludesJson: marshal(nonNil(in.Excludes)),
 			OptionsJson: marshal(in.Options), Cron: in.Cron, RetentionJson: marshal(in.Retention), NotifyJson: marshal(rule),
-			UpdatedAt: s.now().UnixMilli(), ID: id,
+			ScrubJson: marshal(scrub), UpdatedAt: s.now().UnixMilli(), ID: id,
 		}); err != nil {
 			return err
 		}
@@ -418,13 +439,14 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if s.engine.Active(uniqueKey(id)) {
+	if s.engine.Active(uniqueKey(id)) || s.engine.Active(scrubKey(id)) {
 		return ErrRunning
 	}
 	if _, err := s.db.Queries().DeletePlan(ctx, id); err != nil {
 		return err
 	}
 	s.sched.Remove(schedKey(id))
+	s.sched.Remove(scrubKey(id))
 	s.log.Info("plan deleted (snapshots kept)", "name", p.Name)
 	return nil
 }
@@ -479,6 +501,7 @@ func (s *Service) LoadSchedules(ctx context.Context) error {
 }
 
 func (s *Service) schedule(p *Plan) {
+	s.scheduleScrub(p)
 	if !p.Enabled || p.Cron == "" {
 		s.sched.Remove(schedKey(p.ID))
 		return

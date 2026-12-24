@@ -1,0 +1,3 @@
+{"message_type":"change","path":"/sources/photos/a.txt","modifier":"M"}
+{"message_type":"change","path":"/sources/photos/sub/b.txt","modifier":"M"}
+{"message_type":"statistics","source_snapshot":"1d9f8a31fb6aa3dbac3aa8a2e073bcacef492574b3d61c1062636225a934363c","target_snapshot":"46e2ba08655e5a47741959ab07a4f2dc53836f09607f0776e4a5572a7025d013","changed_files":2,"added":{"files":0,"dirs":0,"others":0,"data_blobs":2,"tree_blobs":4,"bytes":2345},"removed":{"files":0,"dirs":0,"others":0,"data_blobs":2,"tree_blobs":4,"bytes":2338}}

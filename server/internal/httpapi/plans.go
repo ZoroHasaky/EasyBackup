@@ -73,6 +73,9 @@ func (s *Server) toPlan(ctx context.Context, p *plan.Plan) (Plan, error) {
 	if last != nil {
 		out.LastRun = &PlanLastRun{GroupId: last.GroupID, Status: GroupStatus(last.Status), QueuedAt: last.QueuedAt, FinishedAt: last.FinishedAt}
 	}
+	if err := s.addScrub(ctx, p, &out); err != nil {
+		return Plan{}, err
+	}
 	return out, nil
 }
 
@@ -99,6 +102,7 @@ func fromPlanInput(b *PlanInput) plan.Input {
 		}
 		in.Notify = &rule
 	}
+	in.Scrub = fromScrubSettings(b.Scrub)
 	return in
 }
 

@@ -5,6 +5,7 @@
 #       bash deploy.sh /vol1/1000/easybackup-ci/m3 18810 m3    同上，另外以可写方式挂载 /sources/m3（M3 验收）
 #       bash deploy.sh /vol1/1000/easybackup-ci/m4 18810 m4    同 test，另外带 Mailpit 和回显服务（M4 验收，deploy/test/m4.yaml）
 #       bash deploy.sh /vol1/1000/easybackup-ci/m5 18810 m5    同 test，另外带 OpenList（M5 验收，deploy/test/m5.yaml）
+#       bash deploy.sh /vol1/1000/easybackup-ci/m7 18810 m7    同 m4，另外把 $W/sources/m7 挂到 /sources/m7（源文件检查的验收，docs/05 §14.8）
 #       bash deploy.sh /vol1/1000/easybackup 8810              供用户试用的长期实例
 # 代码包由开发机上的 dev/fn/push.sh 生成，上传到 /vol1/1000/easybackup-ci/easybackup-src.tar.gz。
 # 构建很慢，进展追加到 <实例目录>.status，用 tail 查看，不要让远程命令一直挂着。
@@ -23,9 +24,9 @@ NAME="easybackup-$(basename "$W")"
 log() { echo "$(date +%T) $*" >> "$S"; }
 files="-f compose.yaml -f compose.override.yaml"
 # test：带 S3、WebDAV 测试端点；m3：同时把 $W/sources/m3 以可写方式挂到 /sources/m3（恢复到原位置的验收）
-{ [ "$WITH_TEST" = test ] || [ "$WITH_TEST" = m3 ] || [ "$WITH_TEST" = m4 ] || [ "$WITH_TEST" = m5 ]; } && files="$files -f test/compose.yaml"
-# m4：另外带 Mailpit 和回显服务
-[ "$WITH_TEST" = m4 ] && files="$files -f test/m4.yaml"
+{ [ "$WITH_TEST" = test ] || [ "$WITH_TEST" = m3 ] || [ "$WITH_TEST" = m4 ] || [ "$WITH_TEST" = m5 ] || [ "$WITH_TEST" = m7 ]; } && files="$files -f test/compose.yaml"
+# m4、m7：另外带 Mailpit 和回显服务
+{ [ "$WITH_TEST" = m4 ] || [ "$WITH_TEST" = m7 ]; } && files="$files -f test/m4.yaml"
 # m5：另外带 OpenList
 [ "$WITH_TEST" = m5 ] && files="$files -f test/m5.yaml"
 # <实例目录>/compose.local.yaml 由用户自己维护（例如挂载要备份的真实目录），每次部署都带上，不会被覆盖
@@ -65,9 +66,16 @@ if [ "$WITH_TEST" = m3 ]; then
   mkdir -p "$W/sources/m3"
   echo "      - $W/sources/m3:/sources/m3" >> compose.override.yaml
 fi
+# m7：源文件检查的验收要在宿主机上改坏源文件，只读挂载在容器里，宿主机照样能写
+if [ "$WITH_TEST" = m7 ]; then
+  mkdir -p "$W/sources/m7" "$W/sources/m7rw"
+  echo "      - $W/sources/m7:/sources/m7:ro" >> compose.override.yaml
+  # 可写的源目录：覆盖源文件的验收（docs/05 §14.12）
+  echo "      - $W/sources/m7rw:/sources/m7rw" >> compose.override.yaml
+fi
 log "env: $(grep -vE '^#|^$' .env | tr '\n' ' ')"
 # 回显服务的程序（dev/m4/echo.go）：运行镜像里没有 Go，用构建镜像时同一个 golang 镜像编译
-if [ "$WITH_TEST" = m4 ]; then
+if [ "$WITH_TEST" = m4 ] || [ "$WITH_TEST" = m7 ]; then
   mkdir -p "$W/echo"
   grep -q '^EB_ECHO_DIR=' .env || echo "EB_ECHO_DIR=$W/echo" >> .env
   if ! sg docker -c "docker run --rm -v '$W/src':/src -v '$W/echo':/out -w /src -e CGO_ENABLED=0 -e GOPROXY=https://goproxy.cn,direct golang:1.27-alpine go build -o /out/echo dev/m4/echo.go" >> "$S" 2>&1; then

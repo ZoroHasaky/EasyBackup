@@ -275,6 +275,55 @@ func TestOtherCommands(t *testing.T) {
 	}
 }
 
+// 源文件检查（docs/05 §14）：样本里 sub/b.txt 改了 1 个字节、修改时间改了回去（疑似损坏），a.txt 正常修改过。
+// 在 Linux 上改内容会改 ctime，restic 只标 M、不标 ?，所以要自己比较大小和修改时间（docs/05 §14.2）。
+func TestScrubCommands(t *testing.T) {
+	ctx := context.Background()
+	r, argsFile := fakeRepo(t, "backup-first")
+	if _, err := r.Backup(ctx, BackupRequest{Host: "eb-sample#scrub", Tags: []string{ScrubTag("p1")}, Paths: []string{"/sources/photos"}, Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := readArgs(t, argsFile); !slices.Equal(args, []string{"--json", "backup", "--host", "eb-sample#scrub", "--tag", "eb-scrub-p1", "--force", "--", "/sources/photos"}) {
+		t.Fatalf("backup args %q", args)
+	}
+	if !IsScrub([]string{"eb-scrub-p1"}) || IsScrub([]string{"eb-plan-p1", TagKeep}) {
+		t.Fatal("IsScrub")
+	}
+
+	r, argsFile = fakeRepo(t, "diff")
+	changes, err := r.Diff(ctx, "1d9f8a31", "46e2ba08")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 2 || changes[0].Path != "/sources/photos/a.txt" || changes[1].Path != "/sources/photos/sub/b.txt" || changes[1].Modifier != "M" {
+		t.Fatalf("changes %+v", changes)
+	}
+	if args, _ := readArgs(t, argsFile); !slices.Equal(args, []string{"--json", "diff", "--", "1d9f8a31", "46e2ba08"}) {
+		t.Fatalf("diff args %q", args)
+	}
+
+	want := map[string]bool{"/sources/photos/a.txt": true, "/sources/photos/sub/b.txt": true}
+	read := func(sample string) map[string]Node {
+		r, _ := fakeRepo(t, sample)
+		got := map[string]Node{}
+		if err := r.Nodes(ctx, "x", want, func(n Node) { got[n.Path] = n }); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	base, scrub := read("ls-base"), read("ls")
+	if len(base) != 2 || len(scrub) != 2 {
+		t.Fatalf("nodes %+v %+v", base, scrub)
+	}
+	a, b := "/sources/photos/a.txt", "/sources/photos/sub/b.txt"
+	if base[b].Size != 6 || base[b].Size != scrub[b].Size || !base[b].Mtime.Equal(scrub[b].Mtime) || base[b].Mtime.IsZero() {
+		t.Fatalf("b.txt %+v %+v", base[b], scrub[b])
+	}
+	if base[a].Mtime.Equal(scrub[a].Mtime) || base[a].Size == scrub[a].Size {
+		t.Fatalf("a.txt was modified normally: %+v %+v", base[a], scrub[a])
+	}
+}
+
 func TestDump(t *testing.T) {
 	ctx := context.Background()
 	r, argsFile := fakeRepo(t, "dump")
@@ -288,6 +337,13 @@ func TestDump(t *testing.T) {
 	}
 	if args, _ := readArgs(t, argsFile); !slices.Equal(args, []string{"--json", "dump", "--archive", "zip", "--", "2ff3ffac", "/"}) {
 		t.Fatalf("dump args %q", args)
+	}
+	r, argsFile = fakeRepo(t, "dump")
+	if err := r.DumpFile(ctx, "2ff3ffac", "/sources/photos/a.jpg", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := readArgs(t, argsFile); !slices.Equal(args, []string{"--json", "dump", "--", "2ff3ffac", "/sources/photos/a.jpg"}) {
+		t.Fatalf("dump file args %q", args)
 	}
 	if err := r.Dump(ctx, "2ff3ffac", "rar", &out); err == nil {
 		t.Fatal("unknown format accepted")

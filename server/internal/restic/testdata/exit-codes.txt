@@ -20,3 +20,6 @@ cat-config-rclone-refused: 1
 cat-config-s3-denied: 1
 dump: 0
 dump-missing: 1
+diff: 0
+ls: 0
+ls-base: 0

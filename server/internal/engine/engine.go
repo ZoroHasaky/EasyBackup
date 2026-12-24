@@ -35,6 +35,7 @@ const (
 	KindPrune    = "prune"
 	KindCheck    = "check"
 	KindSelftest = "selftest"
+	KindScrub    = "scrub"
 
 	TriggerSchedule = "schedule"
 	TriggerManual   = "manual"
@@ -542,6 +543,9 @@ type Record struct {
 	Summary      json.RawMessage `json:"summary"`
 	Error        string          `json:"error,omitempty"`
 }
+
+// ToRecord 把数据库里的一行变成运行记录（别的包按自己的条件查询运行记录时用）。
+func ToRecord(r store.Run) *Record { return toRecord(r) }
 
 func toRecord(r store.Run) *Record {
 	ms := func(n sql.NullInt64) *time.Time {

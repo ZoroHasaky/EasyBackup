@@ -339,6 +339,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 预览恢复出来的文件
+         * @description 原样返回一次只恢复几个文件的恢复（restoreScrubSuspects 发起的）在 /restore 里恢复出来的一个文件，类型和响应头同 getScrubFile，
+         *     支持 Range。服务端手写实现（oapi-codegen.yaml 里排除）。
+         */
+        get: operations["getRestoredFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{id}/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用恢复出来的文件覆盖源文件
+         * @description 用一次只恢复几个文件的恢复恢复出来的文件覆盖源目录里的文件（docs/05 §14.12）。只接受这次恢复的、任务最近一次检查报告的文件，
+         *     恢复要成功。源目录只读挂载时 409 sources_read_only；源文件在检查之后改过（大小或修改时间变了）时 409 source_changed；
+         *     已经覆盖过时 409 already_replaced。覆盖前把原文件复制到恢复出来的文件旁边（<文件名>.replaced），内容先写到同目录的临时文件再改名替换，
+         *     保留原来的权限和属主，修改时间用恢复出来的。作为一次运行（kind restore，summary.mode replace）进队列，排在最前面。
+         */
+        post: operations["replaceSources"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repositories": {
         parameters: {
             query?: never;
@@ -768,6 +816,121 @@ export interface paths {
          */
         post: operations["cancelPlan"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}/scrub": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 立即做一次源文件检查
+         * @description 把源目录完整重读一遍，和这个任务在检查用的目标仓库里最新的快照比较，找出大小和修改时间都没变、内容却变了的
+         *     文件（疑似损坏）和读不了的文件（docs/05 §14）。放进队列，返回运行记录；已经在排队或运行时返回 409 scrub_running。
+         *     检查不需要先开启，没有开启时只是不按计划运行。
+         */
+        post: operations["scrubPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}/scrub/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把疑似损坏、读不了的文件恢复到 /restore
+         * @description 从最近一次检查的基准快照里只恢复这些文件，到 /restore 下的新目录（docs/05 §14.5）。只接受最近一次检查报告的文件
+         *     （疑似损坏的和读不了的）；不传 files 时恢复报告里的全部文件。和整体恢复一样进队列，排在最前面。
+         */
+        post: operations["restoreScrubSuspects"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}/scrub/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 预览检查报告的文件
+         * @description 原样返回最近一次检查报告的一个文件（docs/05 §14.12）。current 是源目录里现在的文件（疑似损坏的就是坏掉的内容，
+         *     读不了的会返回 422 file_unreadable）；baseline 是基准快照里的版本，用 restic dump 边读边发，期间拿着仓库锁，
+         *     仓库忙时 409 repository_busy。图片、PDF、音视频、纯文本按类型内联返回，其余类型和 download=true 时作为附件；
+         *     响应带 CSP sandbox。current 支持 Range。服务端手写实现（oapi-codegen.yaml 里排除）。
+         */
+        get: operations["getScrubFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}/scrub/ignores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** 标为“忽略”的文件 */
+        get: operations["listScrubIgnores"];
+        put?: never;
+        /**
+         * 把最近一次检查报告的文件标为“忽略”
+         * @description 记下报告时的大小和修改时间；它们没变时不再报告，变了以后重新参与检查（docs/05 §14.5）。只接受最近一次检查报告的文件。
+         */
+        post: operations["addScrubIgnores"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{id}/scrub/ignores/{ignoreId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                ignoreId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 取消忽略 */
+        delete: operations["deleteScrubIgnore"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1281,7 +1444,7 @@ export interface components {
             durationMs: number;
         };
         /** @enum {string} */
-        RunKind: "backup" | "restore" | "prune" | "check" | "selftest";
+        RunKind: "backup" | "restore" | "prune" | "check" | "selftest" | "scrub";
         /** @enum {string} */
         RunStatus: "queued" | "running" | "success" | "warning" | "failed" | "cancelled" | "interrupted";
         Run: {
@@ -1302,7 +1465,7 @@ export interface components {
             /** Format: date-time */
             finishedAt?: string;
             snapshotId?: string;
-            /** @description 各类操作自己的汇总。selftest 是各步骤的结果（SelftestSummary） */
+            /** @description 各类操作自己的汇总。selftest 是各步骤的结果（SelftestSummary），scrub 是 ScrubSummary */
             summary: {
                 [key: string]: unknown;
             };
@@ -1486,17 +1649,88 @@ export interface components {
             nextRunAt?: string;
             lastRun?: components["schemas"]["PlanLastRun"];
             notify: components["schemas"]["NotifyRule"];
+            scrub?: components["schemas"]["ScrubSettings"];
+            /**
+             * Format: uuid
+             * @description 检查实际用的目标仓库（设置里没有选或选的已经不是目标时，是第一个目标）
+             */
+            scrubRepositoryId?: string;
+            /**
+             * Format: date-time
+             * @description 下一次按计划检查的时刻；没有开启或任务停用时没有
+             */
+            nextScrubAt?: string;
+            lastScrub?: components["schemas"]["Run"];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description 源文件检查的设置（docs/05 §14.4）。默认关闭，每月 1 日 04:00 */
+        ScrubSettings: {
+            enabled: boolean;
+            /** @description 5 段 cron 表达式；请求里为空时用默认值 0 4 1 * * */
+            cron: string;
+            /**
+             * Format: uuid
+             * @description 在哪个目标上检查，必须是任务的目标之一；不传时用第一个目标
+             */
+            repositoryId?: string;
+        };
+        ScrubSuspect: {
+            /** @description 快照里的绝对路径（/sources/...） */
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: date-time */
+            mtime: string;
+        };
+        /** @description 一次源文件检查的汇总（运行记录的 summary） */
+        ScrubSummary: {
+            /** @description 比较用的快照，疑似损坏的文件在它里面是损坏前的内容 */
+            baselineId?: string;
+            /** Format: date-time */
+            baselineTime?: string;
+            /** @description 疑似损坏的文件，最多 200 条，其余在运行日志里 */
+            suspects: components["schemas"]["ScrubSuspect"][];
+            suspectCount: number;
+            /** @description 标为忽略而没有报告的文件数 */
+            ignored?: number;
+            /** @description 正常修改过的文件数（修改时间或大小变了） */
+            changed: number;
+            /** @description 读不了的文件数 */
+            fileErrors?: number;
+            /** @description 读不了的文件的前 20 条（路径和错误） */
+            errors?: string[];
+            /** @description errors 里那几个文件，检查时的大小和修改时间（读不出时为 0 和零时刻） */
+            unreadable?: components["schemas"]["ScrubSuspect"][];
+            /** @description 删除临时快照失败的原因，下一次检查会再清 */
+            cleanupError?: string;
+        };
+        /** @description 要处理的文件（快照里的绝对路径）；不传或为空时是全部 */
+        ScrubFiles: {
+            files?: string[];
+        };
+        ScrubIgnore: {
+            /** Format: uuid */
+            id: string;
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: date-time */
+            mtime: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
         /** @description 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果。响应里两个字段都有 */
         NotifyRule: {
             /** @description 通知哪些渠道。删除渠道后它的 ID 留在这里，发送时跳过 */
             channels: string[];
-            /** @description 通知哪些结果。warning 包含部分成功。请求里不传时是默认值 [warning, failed]，传空数组表示不通知 */
-            events?: ("success" | "warning" | "failed")[];
+            /**
+             * @description 通知哪些结果。warning 包含部分成功；scrub 是源文件检查发现疑似损坏、读不了的文件或检查失败。
+             *     请求里不传时是默认值 [warning, failed, scrub]，传空数组表示不通知
+             */
+            events?: ("success" | "warning" | "failed" | "scrub")[];
         };
         Settings: {
             /** @description 实例名，显示在顶栏和通知标题里 */
@@ -1519,6 +1753,7 @@ export interface components {
             retention?: components["schemas"]["Retention"];
             targets: string[];
             notify?: components["schemas"]["NotifyRule"];
+            scrub?: components["schemas"]["ScrubSettings"];
         };
         PlanRunStarted: {
             groupId: string;
@@ -1708,10 +1943,11 @@ export interface components {
         /** @description 需要处理的事情 */
         Alert: {
             /**
-             * @description plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据
+             * @description plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据；
+             *     scrub_found 是任务最近一次源文件检查发现疑似损坏或读不了的文件，或者检查失败
              * @enum {string}
              */
-            kind: "plan_failed" | "check_failed" | "kit_missing";
+            kind: "plan_failed" | "check_failed" | "kit_missing" | "scrub_found";
             /**
              * Format: uuid
              * @description 任务或仓库的 ID
@@ -1720,6 +1956,10 @@ export interface components {
             name: string;
             /** @description plan_failed：那次运行的分组 ID */
             groupId?: string;
+            /** @description scrub_found：那次检查的运行 ID */
+            runId?: string;
+            /** @description scrub_found：疑似损坏和读不了的文件数 */
+            count?: number;
             status?: components["schemas"]["GroupStatus"];
             /**
              * Format: date-time
@@ -2271,6 +2511,60 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRestoredFile: {
+        parameters: {
+            query: {
+                /** @description 快照里的绝对路径，必须是这次恢复的文件（summary.files） */
+                path: string;
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    replaceSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScrubFiles"];
+            };
+        };
+        responses: {
+            /** @description 已放进队列 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -2908,6 +3202,156 @@ export interface operations {
         responses: {
             /** @description 已请求取消 */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    scrubPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已放进队列 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreScrubSuspects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScrubFiles"];
+            };
+        };
+        responses: {
+            /** @description 已放进队列 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getScrubFile: {
+        parameters: {
+            query: {
+                /** @description 快照里的绝对路径，必须是最近一次检查报告的文件 */
+                path: string;
+                version?: "current" | "baseline";
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listScrubIgnores: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按路径排序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrubIgnore"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addScrubIgnores: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScrubFiles"];
+            };
+        };
+        responses: {
+            /** @description 全部标为忽略的文件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrubIgnore"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteScrubIgnore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                ignoreId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消，下一次检查时重新参与比较 */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };

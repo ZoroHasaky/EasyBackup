@@ -177,8 +177,12 @@ describe('PlansView', () => {
     await click(`[data-test="target-${R1}"] .n-checkbox`)
     expect($('[data-test="target-order"]')?.textContent).toMatch(/1\s*jianguo.*2\s*oss-main/s)
     await click('[data-test="next"]')
-    // 第 3 步：默认每天 02:00，显示接下来的运行时刻
+    // 第 3 步：默认每天 02:00，显示接下来的运行时刻；源文件检查默认关闭，打开后默认每月 1 日 04:00，在第一个目标上
     expect($('[data-test="next-runs"]')?.textContent).toContain('2026-12-16 02:00')
+    expect($('[data-test="scrub-day"]')).toBeNull()
+    await click('[data-test="scrub-enabled"]')
+    expect($('[data-test="scrub-day"]')).not.toBeNull()
+    expect($('[data-test="scrub-repository"]')?.textContent).toContain('jianguo')
     await click('[data-test="next"]')
     // 第 4 步：选渠道；事件默认是警告和失败，再勾上成功
     expect($('[data-test="event-warning"] .n-checkbox')?.classList).toContain('n-checkbox--checked')
@@ -195,8 +199,10 @@ describe('PlansView', () => {
       cron: '0 2 * * *',
       retention: { last: 7, hourly: 0, daily: 7, weekly: 4, monthly: 6, yearly: 0 },
       targets: [R2, R1],
-      notify: { channels: [CH], events: ['success', 'warning', 'failed'] },
+      notify: { channels: [CH], events: ['success', 'warning', 'failed', 'scrub'] },
+      scrub: { enabled: true, cron: '0 4 1 * *' },
     })
+    expect(body.scrub.repositoryId).toBeUndefined()
   })
 
   it('reloads when a backup run changes', async () => {

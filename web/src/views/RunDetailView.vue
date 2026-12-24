@@ -7,6 +7,7 @@ import { api, toApiError } from '@/api/client'
 import { errorMessage } from '@/api/errors'
 import type { components } from '@/api/schema'
 import PageHeader from '@/components/PageHeader.vue'
+import RestoredFiles from '@/components/RestoredFiles.vue'
 import RoundIconButton from '@/components/ui/RoundIconButton.vue'
 import { useLiveStore } from '@/stores/live'
 import { useProgressStore } from '@/stores/progress'
@@ -64,7 +65,18 @@ async function load() {
   }
 }
 
-async function readLog() {
+async function refreshStatus() {
+  const { data } = await api.GET('/runs/{id}', { params: { path: { id: id.value } } })
+  if (data && data.id === id.value && data.status !== run.value?.status) run.value = data
+}
+
+// 同一时间只读一次日志：两次同时从同一个偏移读，内容会重复
+let reading: Promise<void> | undefined
+function readLog(): Promise<void> {
+  reading ??= readLogOnce().finally(() => (reading = undefined))
+  return reading
+}
+async function readLogOnce() {
   const { data, response } = await api.GET('/runs/{id}/log', {
     params: { path: { id: id.value }, query: { offset: logOffset.value } },
     parseAs: 'text',
@@ -89,7 +101,11 @@ let logTimer: ReturnType<typeof setInterval> | undefined
 let clock: ReturnType<typeof setInterval> | undefined
 function startPolling() {
   stopPolling()
-  logTimer = setInterval(() => void readLog(), 1500)
+  logTimer = setInterval(() => {
+    void readLog()
+    // 很快结束的运行（覆盖源文件）可能在页面订阅推送之前就结束了，顺便读一次状态
+    void refreshStatus()
+  }, 1500)
   clock = setInterval(() => (now.value = Date.now()), 1000)
 }
 function stopPolling() {
@@ -150,6 +166,7 @@ interface BackupSummary {
     data_added: number
     data_added_packed: number
     total_bytes_processed: number
+    total_files_processed?: number
     total_duration: number
   }
   fileErrors?: number
@@ -162,6 +179,16 @@ interface BackupSummary {
   check?: { num_errors: number }
   sizeBefore?: number
   sizeAfter?: number
+  files?: unknown[]
+  mode?: string
+  // 源文件检查（ScrubSummary）
+  baselineId?: string
+  baselineTime?: string
+  suspects?: { path: string; size: number; mtime: string }[]
+  suspectCount?: number
+  changed?: number
+  ignored?: number
+  cleanupError?: string
 }
 const summary = computed(() => (run.value?.summary ?? {}) as BackupSummary)
 const percent = computed(() => Math.floor((prog.value?.percent ?? 0) * 100))
@@ -239,7 +266,7 @@ const title = computed(() => {
 
         <!-- 进度 -->
         <section
-          v-if="run.status === 'running' && (run.kind === 'backup' || run.kind === 'restore')"
+          v-if="run.status === 'running' && ['backup', 'restore', 'scrub'].includes(run.kind)"
           class="eb-card block"
           data-test="progress"
         >
@@ -266,7 +293,7 @@ const title = computed(() => {
         </section>
 
         <!-- 统计 -->
-        <section v-if="summary.backup" class="eb-card block" data-test="stats">
+        <section v-if="summary.backup && run.kind !== 'scrub'" class="eb-card block" data-test="stats">
           <h2 class="card-title">{{ t('runs.stats') }}</h2>
           <div class="stats">
             <div>
@@ -314,9 +341,68 @@ const title = computed(() => {
           }}</NAlert>
         </section>
 
+        <!-- 源文件检查的汇总（docs/05 §14.5） -->
+        <section v-if="run.kind === 'scrub' && summary.backup" class="eb-card block" data-test="scrub-stats">
+          <h2 class="card-title">{{ t('runs.stats') }}</h2>
+          <div class="stats">
+            <div>
+              <span class="eb-muted">{{ t('runs.scrubFiles') }}</span><b class="eb-mono">{{
+                summary.backup.total_files_processed
+              }}</b>
+            </div>
+            <div>
+              <span class="eb-muted">{{ t('runs.scrubRead') }}</span><b class="eb-mono">{{
+                formatBytes(summary.backup.total_bytes_processed)
+              }}</b>
+            </div>
+            <div>
+              <span class="eb-muted">{{ t('runs.scrubSuspects') }}</span><b
+                class="eb-mono"
+                data-test="suspect-count"
+                >{{ summary.suspectCount ?? 0 }}</b
+              >
+            </div>
+            <div>
+              <span class="eb-muted">{{ t('runs.scrubChanged') }}</span><b class="eb-mono">{{
+                summary.changed ?? 0
+              }}</b>
+            </div>
+            <div v-if="summary.ignored">
+              <span class="eb-muted">{{ t('runs.scrubIgnored') }}</span><b class="eb-mono">{{
+                summary.ignored
+              }}</b>
+            </div>
+            <div v-if="summary.baselineId" class="wide">
+              <span class="eb-muted">{{ t('runs.snapshot') }}</span><b class="eb-mono">{{
+                t('plans.scrub.baseline', {
+                  time: summary.baselineTime ? formatDateTime(summary.baselineTime) : '',
+                  id: summary.baselineId.slice(0, 8),
+                })
+              }}</b>
+            </div>
+          </div>
+          <NAlert v-if="summary.suspects?.length" type="warning" :show-icon="false">
+            {{ t('plans.scrub.suspectsHelp') }}
+            <pre class="message">{{ summary.suspects.map((f) => f.path).join('\n') }}</pre>
+            <RouterLink
+              v-if="run.planId"
+              class="eb-link"
+              :to="{ name: 'plan', params: { id: run.planId } }"
+              >{{ t('overview.handle') }}</RouterLink
+            >
+          </NAlert>
+          <NAlert v-if="summary.fileErrors" type="warning" :show-icon="false">
+            {{ t('plans.scrub.unreadable', { n: summary.fileErrors }) }}
+            <pre class="message">{{ (summary.errors ?? []).join('\n') }}</pre>
+          </NAlert>
+          <NAlert v-if="summary.cleanupError" type="warning" :show-icon="false">{{
+            t('runs.scrubCleanup', { message: summary.cleanupError })
+          }}</NAlert>
+        </section>
+
         <!-- 恢复、清理、校验的汇总 -->
         <section
-          v-if="run.kind === 'restore' && summary.target"
+          v-if="run.kind === 'restore' && summary.target && summary.mode !== 'replace'"
           class="eb-card block"
           data-test="restore-stats"
         >
@@ -346,6 +432,7 @@ const title = computed(() => {
             </template>
           </div>
         </section>
+        <RestoredFiles v-if="run.kind === 'restore'" :run="run" />
         <section v-if="run.kind === 'prune' && summary.prune" class="eb-card block" data-test="prune-stats">
           <h2 class="card-title">{{ t('runs.stats') }}</h2>
           <div class="stats">

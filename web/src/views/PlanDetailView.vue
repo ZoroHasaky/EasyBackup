@@ -10,6 +10,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import PlanDialog from '@/components/PlanDialog.vue'
 import DownloadDialog from '@/components/DownloadDialog.vue'
 import RestoreDialog from '@/components/RestoreDialog.vue'
+import ScrubCard from '@/components/ScrubCard.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import RoundIconButton from '@/components/ui/RoundIconButton.vue'
 import SegmentedControl from '@/components/ui/SegmentedControl.vue'
@@ -24,7 +25,7 @@ type Snapshot = components['schemas']['Snapshot']
 type Run = components['schemas']['Run']
 
 // 任务详情（docs/04 §2.6）：标题栏（返回、名称、上次运行的状态、启用开关；编辑、立即运行）；
-// 左边是概要和最近运行，右边是版本：这个任务的快照，目标多于一个时用分段控件切换目标。
+// 左边是概要、源文件检查（docs/05 §14.5）和最近运行，右边是版本：这个任务的快照，目标多于一个时用分段控件切换目标。
 const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
@@ -320,6 +321,8 @@ function lastLabel(p: Plan): string {
                 </template>
               </dl>
             </section>
+
+            <ScrubCard :plan="plan" @changed="load" />
 
             <section class="eb-card">
               <div class="card-head">

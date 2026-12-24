@@ -114,6 +114,10 @@ func (s *Service) RefreshSnapshots(ctx context.Context, c *Conn) error {
 			return err
 		}
 		for _, sn := range list {
+			// 源文件检查的临时快照检查完就删，不进缓存，界面上看不到（docs/05 §14.3）
+			if restic.IsScrub(sn.Tags) {
+				continue
+			}
 			paths, _ := json.Marshal(nonNil(sn.Paths))
 			tags, _ := json.Marshal(nonNil(sn.Tags))
 			sum := []byte("{}")

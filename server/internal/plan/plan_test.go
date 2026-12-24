@@ -132,7 +132,7 @@ func TestNotifyRule(t *testing.T) {
 	}
 	in := Input{Name: "a", Sources: []string{"docs"}, Targets: []string{"r1"}, Notify: &notify.Rule{}}
 	p, err := f.svc.Create(ctx, in)
-	if err != nil || strings.Join(p.Notify.Events, ",") != "warning,failed" || p.Notify.Channels == nil {
+	if err != nil || strings.Join(p.Notify.Events, ",") != "warning,failed,scrub" || p.Notify.Channels == nil {
 		t.Fatalf("%+v %v", p, err)
 	}
 	in.Notify = &notify.Rule{Channels: []string{}, Events: []string{}}

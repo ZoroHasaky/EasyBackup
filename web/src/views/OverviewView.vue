@@ -103,8 +103,10 @@ function cancel(r: Run) {
   })
 }
 
+// 源文件检查失败和有发现用不同的文案
+const alertKey = (a: Alert) => (a.kind === 'scrub_found' && a.status === 'failed' ? 'scrub_failed' : a.kind)
 function alertLink(a: Alert) {
-  if (a.kind === 'plan_failed') return { name: 'plan', params: { id: a.id } }
+  if (a.kind === 'plan_failed' || a.kind === 'scrub_found') return { name: 'plan', params: { id: a.id } }
   if (a.kind === 'kit_missing') return { name: 'repositories' }
   return { name: 'repository', params: { id: a.id } }
 }
@@ -177,7 +179,13 @@ function alertLink(a: Alert) {
             :type="a.kind === 'kit_missing' ? 'warning' : 'error'"
             :data-test="`alert-${a.kind}-${a.id}`"
           >
-            {{ t(`overview.alert.${a.kind}`, { name: a.name, at: a.at ? formatDateTime(a.at) : '' }) }}
+            {{
+              t(`overview.alert.${alertKey(a)}`, {
+                name: a.name,
+                n: a.count ?? 0,
+                at: a.at ? formatDateTime(a.at) : '',
+              })
+            }}
             <RouterLink :to="alertLink(a)" class="eb-link">{{ t('overview.handle') }}</RouterLink>
           </NAlert>
         </div>

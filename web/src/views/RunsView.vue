@@ -35,7 +35,7 @@ const status = computed(() => (route.query.status as RunStatus | undefined) ?? u
 const planId = computed(() => (route.query.planId as string | undefined) ?? undefined)
 const repositoryId = computed(() => (route.query.repositoryId as string | undefined) ?? undefined)
 
-const kinds = ['backup', 'restore', 'prune', 'check', 'selftest'] as const
+const kinds = ['backup', 'restore', 'prune', 'check', 'selftest', 'scrub'] as const
 const statusOptions = computed(() => [
   { value: '', label: t('runs.anyStatus') },
   ...(['running', 'queued', 'success', 'warning', 'failed', 'cancelled', 'interrupted'] as const).map(

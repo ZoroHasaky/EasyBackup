@@ -40,6 +40,7 @@ type Plan struct {
 	NotifyJson    string
 	CreatedAt     int64
 	UpdatedAt     int64
+	ScrubJson     string
 }
 
 type PlanTarget struct {
@@ -83,6 +84,15 @@ type Run struct {
 	SummaryJson  string
 	Error        string
 	LogFile      string
+}
+
+type ScrubIgnore struct {
+	ID        string
+	PlanID    string
+	Path      string
+	Size      int64
+	Mtime     string
+	CreatedAt int64
 }
 
 type Session struct {

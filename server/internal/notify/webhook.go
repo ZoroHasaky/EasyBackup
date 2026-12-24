@@ -24,6 +24,8 @@ const (
 	EventBackupFailed  = "backup.failed"
 	EventCheckFailed   = "check.failed"
 	EventPruneFailed   = "prune.failed"
+	EventScrubWarning  = "scrub.warning"
+	EventScrubFailed   = "scrub.failed"
 	EventTest          = "test"
 )
 

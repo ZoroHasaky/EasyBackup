@@ -185,7 +185,7 @@ func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 //   - blob:：恢复凭据等下载用 Blob 地址；
 //   - connect-src 'self' 同时覆盖同源的 SSE（/api/v1/events）。
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data: blob:; connect-src 'self'; " +
+	"img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; " +
 	"font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // SecurityHeaders 给所有响应加安全相关的头。Referrer-Policy 用 no-referrer，地址不经 Referer 外泄。

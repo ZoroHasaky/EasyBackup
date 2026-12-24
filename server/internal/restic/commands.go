@@ -15,10 +15,24 @@ const (
 	TagKeep     = "eb-keep"
 	TagSelftest = "eb-selftest"
 	tagPlan     = "eb-plan-"
+	tagScrub    = "eb-scrub-"
 )
 
 // PlanTag 返回任务的快照标签 eb-plan-<任务 ID>。
 func PlanTag(planID string) string { return tagPlan + planID }
+
+// ScrubTag 返回源文件检查的临时快照的标签 eb-scrub-<任务 ID>（docs/05 §14.3）。
+func ScrubTag(planID string) string { return tagScrub + planID }
+
+// IsScrub 看快照是不是源文件检查的临时快照。
+func IsScrub(tags []string) bool {
+	for _, t := range tags {
+		if strings.HasPrefix(t, tagScrub) {
+			return true
+		}
+	}
+	return false
+}
 
 // PlanOf 从快照的标签里取任务 ID，没有时返回空串。
 func PlanOf(tags []string) string {
@@ -155,6 +169,8 @@ type BackupRequest struct {
 	ExcludeCaches bool
 	OneFileSystem bool
 	IgnoreInode   bool
+	// Force 重新读取全部文件，不沿用上一个快照（源文件检查，docs/05 §14.3）
+	Force bool
 	// Progress 每秒最多调用一次；FileError 在单个文件读不了时调用。都可以为空
 	Progress  func(BackupStatus)
 	FileError func(FileError)
@@ -183,6 +199,9 @@ func (r *Repo) Backup(ctx context.Context, req BackupRequest) (*BackupSummary, e
 	}
 	if req.IgnoreInode {
 		args = append(args, "--ignore-inode")
+	}
+	if req.Force {
+		args = append(args, "--force")
 	}
 	// 路径放在 -- 之后，以 - 开头的目录名不会被当成参数
 	args = append(args, "--")
@@ -349,6 +368,37 @@ func (r *Repo) Tag(ctx context.Context, id, tag string, add bool) (string, error
 	return newID, err
 }
 
+// Diff 比较两个快照，返回有变化的各项（restic diff --json）。统计消息不需要，忽略。
+func (r *Repo) Diff(ctx context.Context, from, to string) ([]Change, error) {
+	changes := []Change{}
+	err := r.run(ctx, []string{"diff", "--", from, to}, func(line []byte) error {
+		if messageType(line) == "change" {
+			var c Change
+			if err := json.Unmarshal(line, &c); err != nil {
+				return fmt.Errorf("parse diff change: %w", err)
+			}
+			changes = append(changes, c)
+		}
+		return nil
+	})
+	return changes, err
+}
+
+// Nodes 列出快照里的文件（restic ls --json），只把 want 里的路径交给 f。快照很大时输出很长，逐行处理，不全部留在内存里。
+// 不用 ls 的路径参数筛选：路径多时命令行会超长。
+func (r *Repo) Nodes(ctx context.Context, snapshotID string, want map[string]bool, f func(Node)) error {
+	return r.run(ctx, []string{"ls", "--", snapshotID}, func(line []byte) error {
+		if messageType(line) != "node" {
+			return nil
+		}
+		var n Node
+		if json.Unmarshal(line, &n) == nil && want[n.Path] {
+			f(n)
+		}
+		return nil
+	})
+}
+
 // RestoreRequest 是一次 restore 的参数。
 type RestoreRequest struct {
 	SnapshotID string
@@ -404,6 +454,11 @@ func (r *Repo) Dump(ctx context.Context, snapshotID, format string, w io.Writer)
 		return fmt.Errorf("dump: unknown archive format %q", format)
 	}
 	return r.Runner.Stream(ctx, r.Env, append(r.Opts.args(), "dump", "--archive", format, "--", snapshotID, "/"), w)
+}
+
+// DumpFile 把快照里的一个文件原样写到 w（restic dump <快照> <路径>），预览源文件检查报告的文件时用。
+func (r *Repo) DumpFile(ctx context.Context, snapshotID, file string, w io.Writer) error {
+	return r.Runner.Stream(ctx, r.Env, append(r.Opts.args(), "dump", "--", snapshotID, file), w)
 }
 
 // Check 校验仓库。readPercent 大于 0 时抽样读取这个比例的数据包（--read-data-subset）。

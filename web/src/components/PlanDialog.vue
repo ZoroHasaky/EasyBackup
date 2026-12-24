@@ -32,11 +32,22 @@ type Repository = components['schemas']['Repository']
 type Channel = components['schemas']['NotifyChannel']
 type NotifyEvent = NonNullable<components['schemas']['NotifyRule']['events']>[number]
 
+const DEFAULT_EVENTS: NotifyEvent[] = ['warning', 'failed', 'scrub']
+// 源文件检查的默认计划：每月 1 日 04:00（docs/05 §14.4）
+const defaultScrubSchedule = (): Schedule => ({
+  ...defaultSchedule(),
+  kind: 'monthly',
+  day: 1,
+  hour: 4,
+  minute: 0,
+})
+
 // 新建和编辑备份任务（docs/04 §2.5）：
 //   1. 源目录：名称；/sources 下的目录树，可以多选；排除规则；三个选项开关
 //   2. 目标：勾选一个或多个仓库，可以调整顺序
-//   3. 计划与保留：每小时、每天、每周、每月或自定义 cron，显示接下来 3 次运行的时刻；保留策略
-//   4. 通知：选择渠道和事件（docs/03 §10.2），默认只通知警告和失败；启用开关
+//   3. 计划与保留：每小时、每天、每周、每月或自定义 cron，显示接下来 3 次运行的时刻；保留策略；
+//      源文件检查（docs/05 §14.4）：默认关闭，每月 1 日 04:00，在哪个目标上检查
+//   4. 通知：选择渠道和事件（docs/03 §10.2），默认只通知警告、失败和源文件检查的发现；启用开关
 // plan 有值时是编辑，copy 为 true 时是以它为模板新建。
 const props = defineProps<{ show: boolean; plan?: Plan; copy?: boolean; repositories: Repository[] }>()
 const emit = defineEmits<{ 'update:show': [boolean]; saved: [Plan]; addRepository: [] }>()
@@ -60,7 +71,10 @@ const form = reactive({
   schedule: defaultSchedule() as Schedule,
   retention: { last: 7, hourly: 0, daily: 7, weekly: 4, monthly: 6, yearly: 0 },
   channels: [] as string[],
-  events: ['warning', 'failed'] as NotifyEvent[],
+  events: [...DEFAULT_EVENTS] as NotifyEvent[],
+  scrubEnabled: false,
+  scrubSchedule: defaultScrubSchedule() as Schedule,
+  scrubRepository: '' as string,
 })
 
 watch(
@@ -95,7 +109,10 @@ watch(
           }
         : { last: 7, hourly: 0, daily: 7, weekly: 4, monthly: 6, yearly: 0 },
       channels: p ? [...p.notify.channels] : [],
-      events: p ? [...(p.notify.events ?? ['warning', 'failed'])] : ['warning', 'failed'],
+      events: p ? [...(p.notify.events ?? DEFAULT_EVENTS)] : [...DEFAULT_EVENTS],
+      scrubEnabled: p?.scrub?.enabled ?? false,
+      scrubSchedule: p?.scrub?.cron ? parseCron(p.scrub.cron) : defaultScrubSchedule(),
+      scrubRepository: p?.scrub?.repositoryId ?? '',
     })
     void preview()
     void loadChannels()
@@ -162,13 +179,27 @@ watch(cron, () => {
 
 const retentionKeys = ['last', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'] as const
 
+// 源文件检查的计划不能是“手动”：关闭用开关
+const scrubKinds = computed(() =>
+  kinds.value.filter((k) => k.value !== 'manual').map((k) => ({ ...k, test: `scrub-${k.test}` })),
+)
+const scrubCron = computed(() => toCron(form.scrubSchedule))
+const scrubRepoOptions = computed(() => form.targets.map((id) => ({ value: id, label: repoName(id) })))
+// 选的仓库被移出目标时回到第一个目标（服务端也这样处理）
+watch(
+  () => form.targets,
+  (ts) => {
+    if (form.scrubRepository && !ts.includes(form.scrubRepository)) form.scrubRepository = ''
+  },
+)
+
 // ---- 第 4 步：通知 ----
 const channels = ref<Channel[]>([])
 async function loadChannels() {
   const { data } = await api.GET('/notify/channels')
   channels.value = data ?? []
 }
-const notifyEvents: NotifyEvent[] = ['success', 'warning', 'failed']
+const notifyEvents: NotifyEvent[] = ['success', 'warning', 'failed', 'scrub']
 function toggle<T>(list: T[], v: T, on: boolean): T[] {
   return on ? [...list.filter((x) => x !== v), v] : list.filter((x) => x !== v)
 }
@@ -182,6 +213,7 @@ function validate(s: number): string {
   if (s === 2 && form.targets.length === 0) return t('planDialog.targetsRequired')
   if (s === 3 && form.schedule.kind === 'custom' && cronError.value)
     return t('planDialog.cronInvalid', { message: cronError.value })
+  if (s === 3 && form.scrubEnabled && !scrubCron.value) return t('planDialog.cronInvalid', { message: '' })
   return ''
 }
 function next() {
@@ -197,6 +229,8 @@ const fieldStep: Record<string, number> = {
   targets: 2,
   cron: 3,
   retention: 3,
+  'scrub.cron': 3,
+  'scrub.repositoryId': 3,
   notify: 4,
 }
 
@@ -231,6 +265,11 @@ async function save() {
     notify: {
       channels: form.channels.filter((id) => channels.value.some((c) => c.id === id)),
       events: notifyEvents.filter((e) => form.events.includes(e)),
+    },
+    scrub: {
+      enabled: form.scrubEnabled,
+      cron: scrubCron.value,
+      ...(form.scrubRepository ? { repositoryId: form.scrubRepository } : {}),
     },
   }
   try {
@@ -448,6 +487,68 @@ async function save() {
           <div class="eb-muted help">{{ t('planDialog.retentionHelp') }}</div>
         </div>
       </NFormItem>
+      <div class="scrub" data-test="scrub-section">
+        <label class="switch-row">
+          <NSwitch v-model:value="form.scrubEnabled" data-test="scrub-enabled" />
+          <span class="col">
+            <span>{{ t('planDialog.scrubEnabled') }}</span>
+            <span class="eb-muted help">{{ t('planDialog.scrubHelp') }}</span>
+          </span>
+        </label>
+        <template v-if="form.scrubEnabled">
+          <NFormItem :label="t('planDialog.scrubWhen')">
+            <SegmentedControl
+              v-model="form.scrubSchedule.kind"
+              :options="scrubKinds"
+              :label="t('planDialog.scrubWhen')"
+            />
+          </NFormItem>
+          <div v-if="form.scrubSchedule.kind !== 'custom'" class="when">
+            <NFormItem v-if="form.scrubSchedule.kind === 'weekly'" :label="t('planDialog.weekday')">
+              <NSelect v-model:value="form.scrubSchedule.weekday" :options="weekdays" class="sel" />
+            </NFormItem>
+            <NFormItem v-if="form.scrubSchedule.kind === 'monthly'" :label="t('planDialog.monthDay')">
+              <NSelect
+                v-model:value="form.scrubSchedule.day"
+                :options="monthDays"
+                class="sel"
+                data-test="scrub-day"
+              />
+            </NFormItem>
+            <NFormItem v-if="form.scrubSchedule.kind !== 'hourly'" :label="t('planDialog.atTime')">
+              <div class="time">
+                <NSelect v-model:value="form.scrubSchedule.hour" :options="hours" class="sel" />
+                <span>:</span>
+                <NSelect v-model:value="form.scrubSchedule.minute" :options="minutes" class="sel" />
+              </div>
+            </NFormItem>
+            <NFormItem v-else :label="t('planDialog.atMinute')">
+              <NSelect v-model:value="form.scrubSchedule.minute" :options="minutes" class="sel" />
+            </NFormItem>
+          </div>
+          <NFormItem v-else :label="t('planDialog.cron')">
+            <NInput
+              v-model:value="form.scrubSchedule.cron"
+              class="eb-mono"
+              placeholder="0 4 1 * *"
+              :input-props="{ spellcheck: false }"
+              data-test="scrub-cron"
+            />
+          </NFormItem>
+          <NFormItem v-if="form.targets.length > 1" :label="t('planDialog.scrubRepository')">
+            <div class="col">
+              <NSelect
+                :value="form.scrubRepository || form.targets[0]"
+                :options="scrubRepoOptions"
+                data-test="scrub-repository"
+                @update:value="(v: string) => (form.scrubRepository = v === form.targets[0] ? '' : v)"
+              />
+              <div class="eb-muted help">{{ t('planDialog.scrubRepositoryHelp') }}</div>
+            </div>
+          </NFormItem>
+          <div class="eb-muted help">{{ t('planDialog.scrubCost') }}</div>
+        </template>
+      </div>
     </NForm>
 
     <!-- 4. 通知 -->
@@ -640,6 +741,13 @@ async function save() {
 }
 .error {
   margin-top: 14px;
+}
+.scrub {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--eb-line);
 }
 .footer {
   display: flex;

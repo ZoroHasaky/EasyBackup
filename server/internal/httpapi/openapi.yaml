@@ -423,6 +423,65 @@ paths:
           description: 已请求取消
         default:
           $ref: "#/components/responses/Error"
+  /runs/{id}/file:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [runs]
+      operationId: getRestoredFile
+      summary: 预览恢复出来的文件
+      description: |
+        原样返回一次只恢复几个文件的恢复（restoreScrubSuspects 发起的）在 /restore 里恢复出来的一个文件，类型和响应头同 getScrubFile，
+        支持 Range。服务端手写实现（oapi-codegen.yaml 里排除）。
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+          description: 快照里的绝对路径，必须是这次恢复的文件（summary.files）
+        - name: download
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: 文件内容
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: "#/components/responses/Error"
+  /runs/{id}/replace:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [runs]
+      operationId: replaceSources
+      summary: 用恢复出来的文件覆盖源文件
+      description: |
+        用一次只恢复几个文件的恢复恢复出来的文件覆盖源目录里的文件（docs/05 §14.12）。只接受这次恢复的、任务最近一次检查报告的文件，
+        恢复要成功。源目录只读挂载时 409 sources_read_only；源文件在检查之后改过（大小或修改时间变了）时 409 source_changed；
+        已经覆盖过时 409 already_replaced。覆盖前把原文件复制到恢复出来的文件旁边（<文件名>.replaced），内容先写到同目录的临时文件再改名替换，
+        保留原来的权限和属主，修改时间用恢复出来的。作为一次运行（kind restore，summary.mode replace）进队列，排在最前面。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScrubFiles"
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
   /repositories:
     get:
       tags: [repositories]
@@ -948,6 +1007,150 @@ paths:
       responses:
         "202":
           description: 已请求取消
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/scrub:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [plans]
+      operationId: scrubPlan
+      summary: 立即做一次源文件检查
+      description: |
+        把源目录完整重读一遍，和这个任务在检查用的目标仓库里最新的快照比较，找出大小和修改时间都没变、内容却变了的
+        文件（疑似损坏）和读不了的文件（docs/05 §14）。放进队列，返回运行记录；已经在排队或运行时返回 409 scrub_running。
+        检查不需要先开启，没有开启时只是不按计划运行。
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/scrub/restore:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [plans]
+      operationId: restoreScrubSuspects
+      summary: 把疑似损坏、读不了的文件恢复到 /restore
+      description: |
+        从最近一次检查的基准快照里只恢复这些文件，到 /restore 下的新目录（docs/05 §14.5）。只接受最近一次检查报告的文件
+        （疑似损坏的和读不了的）；不传 files 时恢复报告里的全部文件。和整体恢复一样进队列，排在最前面。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScrubFiles"
+      responses:
+        "202":
+          description: 已放进队列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Run"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/scrub/file:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [plans]
+      operationId: getScrubFile
+      summary: 预览检查报告的文件
+      description: |
+        原样返回最近一次检查报告的一个文件（docs/05 §14.12）。current 是源目录里现在的文件（疑似损坏的就是坏掉的内容，
+        读不了的会返回 422 file_unreadable）；baseline 是基准快照里的版本，用 restic dump 边读边发，期间拿着仓库锁，
+        仓库忙时 409 repository_busy。图片、PDF、音视频、纯文本按类型内联返回，其余类型和 download=true 时作为附件；
+        响应带 CSP sandbox。current 支持 Range。服务端手写实现（oapi-codegen.yaml 里排除）。
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+          description: 快照里的绝对路径，必须是最近一次检查报告的文件
+        - name: version
+          in: query
+          schema:
+            type: string
+            enum: [current, baseline]
+            default: current
+        - name: download
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: 文件内容
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/scrub/ignores:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [plans]
+      operationId: listScrubIgnores
+      summary: 标为“忽略”的文件
+      responses:
+        "200":
+          description: 按路径排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ScrubIgnore"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [plans]
+      operationId: addScrubIgnores
+      summary: 把最近一次检查报告的文件标为“忽略”
+      description: |
+        记下报告时的大小和修改时间；它们没变时不再报告，变了以后重新参与检查（docs/05 §14.5）。只接受最近一次检查报告的文件。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScrubFiles"
+      responses:
+        "200":
+          description: 全部标为忽略的文件
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ScrubIgnore"
+        default:
+          $ref: "#/components/responses/Error"
+  /plans/{id}/scrub/ignores/{ignoreId}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - name: ignoreId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [plans]
+      operationId: deleteScrubIgnore
+      summary: 取消忽略
+      responses:
+        "204":
+          description: 已取消，下一次检查时重新参与比较
         default:
           $ref: "#/components/responses/Error"
   /plans/{id}/snapshots:
@@ -1590,7 +1793,7 @@ components:
           format: int64
     RunKind:
       type: string
-      enum: [backup, restore, prune, check, selftest]
+      enum: [backup, restore, prune, check, selftest, scrub]
     RunStatus:
       type: string
       enum: [queued, running, success, warning, failed, cancelled, interrupted]
@@ -1629,7 +1832,7 @@ components:
         summary:
           type: object
           additionalProperties: true
-          description: 各类操作自己的汇总。selftest 是各步骤的结果（SelftestSummary）
+          description: 各类操作自己的汇总。selftest 是各步骤的结果（SelftestSummary），scrub 是 ScrubSummary
         error:
           type: string
           description: 失败的原因，restic 的报错原样放在这里
@@ -1957,10 +2160,118 @@ components:
           $ref: "#/components/schemas/PlanLastRun"
         notify:
           $ref: "#/components/schemas/NotifyRule"
+        scrub:
+          $ref: "#/components/schemas/ScrubSettings"
+        scrubRepositoryId:
+          type: string
+          format: uuid
+          description: 检查实际用的目标仓库（设置里没有选或选的已经不是目标时，是第一个目标）
+        nextScrubAt:
+          type: string
+          format: date-time
+          description: 下一次按计划检查的时刻；没有开启或任务停用时没有
+        lastScrub:
+          $ref: "#/components/schemas/Run"
         createdAt:
           type: string
           format: date-time
         updatedAt:
+          type: string
+          format: date-time
+    ScrubSettings:
+      type: object
+      description: 源文件检查的设置（docs/05 §14.4）。默认关闭，每月 1 日 04:00
+      required: [enabled, cron]
+      properties:
+        enabled:
+          type: boolean
+        cron:
+          type: string
+          maxLength: 128
+          description: 5 段 cron 表达式；请求里为空时用默认值 0 4 1 * *
+        repositoryId:
+          type: string
+          format: uuid
+          description: 在哪个目标上检查，必须是任务的目标之一；不传时用第一个目标
+    ScrubSuspect:
+      type: object
+      required: [path, size, mtime]
+      properties:
+        path:
+          type: string
+          description: 快照里的绝对路径（/sources/...）
+        size:
+          type: integer
+          format: int64
+        mtime:
+          type: string
+          format: date-time
+    ScrubSummary:
+      type: object
+      description: 一次源文件检查的汇总（运行记录的 summary）
+      required: [suspects, suspectCount, changed]
+      properties:
+        baselineId:
+          type: string
+          description: 比较用的快照，疑似损坏的文件在它里面是损坏前的内容
+        baselineTime:
+          type: string
+          format: date-time
+        suspects:
+          type: array
+          description: 疑似损坏的文件，最多 200 条，其余在运行日志里
+          items:
+            $ref: "#/components/schemas/ScrubSuspect"
+        suspectCount:
+          type: integer
+        ignored:
+          type: integer
+          description: 标为忽略而没有报告的文件数
+        changed:
+          type: integer
+          description: 正常修改过的文件数（修改时间或大小变了）
+        fileErrors:
+          type: integer
+          description: 读不了的文件数
+        errors:
+          type: array
+          items:
+            type: string
+          description: 读不了的文件的前 20 条（路径和错误）
+        unreadable:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScrubSuspect"
+          description: errors 里那几个文件，检查时的大小和修改时间（读不出时为 0 和零时刻）
+        cleanupError:
+          type: string
+          description: 删除临时快照失败的原因，下一次检查会再清
+    ScrubFiles:
+      description: 要处理的文件（快照里的绝对路径）；不传或为空时是全部
+      type: object
+      properties:
+        files:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            maxLength: 4096
+    ScrubIgnore:
+      type: object
+      required: [id, path, size, mtime, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        path:
+          type: string
+        size:
+          type: integer
+          format: int64
+        mtime:
+          type: string
+          format: date-time
+        createdAt:
           type: string
           format: date-time
     NotifyRule:
@@ -1979,8 +2290,10 @@ components:
           type: array
           items:
             type: string
-            enum: [success, warning, failed]
-          description: 通知哪些结果。warning 包含部分成功。请求里不传时是默认值 [warning, failed]，传空数组表示不通知
+            enum: [success, warning, failed, scrub]
+          description: |
+            通知哪些结果。warning 包含部分成功；scrub 是源文件检查发现疑似损坏、读不了的文件或检查失败。
+            请求里不传时是默认值 [warning, failed, scrub]，传空数组表示不通知
     Settings:
       type: object
       required: [instanceName, concurrency, logRetentionDays, maintenanceChannels]
@@ -2045,6 +2358,8 @@ components:
             format: uuid
         notify:
           $ref: "#/components/schemas/NotifyRule"
+        scrub:
+          $ref: "#/components/schemas/ScrubSettings"
     PlanRunStarted:
       type: object
       required: [groupId, runs]
@@ -2345,8 +2660,10 @@ components:
       properties:
         kind:
           type: string
-          enum: [plan_failed, check_failed, kit_missing]
-          description: plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据
+          enum: [plan_failed, check_failed, kit_missing, scrub_found]
+          description: |
+            plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据；
+            scrub_found 是任务最近一次源文件检查发现疑似损坏或读不了的文件，或者检查失败
         id:
           type: string
           format: uuid
@@ -2356,6 +2673,12 @@ components:
         groupId:
           type: string
           description: plan_failed：那次运行的分组 ID
+        runId:
+          type: string
+          description: scrub_found：那次检查的运行 ID
+        count:
+          type: integer
+          description: scrub_found：疑似损坏和读不了的文件数
         status:
           $ref: "#/components/schemas/GroupStatus"
         at:

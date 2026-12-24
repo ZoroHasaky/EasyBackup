@@ -20,10 +20,13 @@ const (
 	RuleSuccess = "success"
 	RuleWarning = "warning"
 	RuleFailed  = "failed"
+	// RuleScrub 是源文件检查有发现（疑似损坏、读不了的文件）或检查失败（docs/05 §14.6）
+	RuleScrub = "scrub"
 )
 
-// DefaultEvents 是任务默认通知的事件：只通知警告和失败。
-var DefaultEvents = []string{RuleWarning, RuleFailed}
+// DefaultEvents 是任务默认通知的事件：只通知警告和失败，源文件检查的发现也算。
+// 已有任务存的是当时的事件列表，不带 scrub；开启检查要编辑任务，那时在界面上勾选。
+var DefaultEvents = []string{RuleWarning, RuleFailed, RuleScrub}
 
 // SettingMaintenanceChannels 是 settings 表里校验、清理失败时通知的渠道（JSON 数组）。
 const SettingMaintenanceChannels = "notify.maintenanceChannels"
@@ -54,7 +57,7 @@ func (s *Service) ValidateRule(ctx context.Context, r *Rule) error {
 	}
 	events := []string{}
 	for _, e := range r.Events {
-		if e != RuleSuccess && e != RuleWarning && e != RuleFailed {
+		if e != RuleSuccess && e != RuleWarning && e != RuleFailed && e != RuleScrub {
 			return apierr.BadRequest("unknown notification event " + e).WithDetails(map[string]any{"field": "notify"})
 		}
 		if !slices.Contains(events, e) {
@@ -103,6 +106,7 @@ func (d *Dispatcher) OnFinish(r *engine.Record) {
 	switch {
 	case r.Kind == engine.KindBackup && r.GroupID != "" && r.PlanID != "":
 	case (r.Kind == engine.KindCheck || r.Kind == engine.KindPrune) && r.Status == engine.StatusFailed:
+	case r.Kind == engine.KindScrub && r.PlanID != "" && (r.Status == engine.StatusWarning || r.Status == engine.StatusFailed):
 	default:
 		return
 	}
@@ -111,9 +115,12 @@ func (d *Dispatcher) OnFinish(r *engine.Record) {
 		defer d.svc.wg.Done()
 		ctx := d.ctx
 		var err error
-		if r.Kind == engine.KindBackup {
+		switch r.Kind {
+		case engine.KindBackup:
 			err = d.backupDone(ctx, r)
-		} else {
+		case engine.KindScrub:
+			err = d.scrubDone(ctx, r)
+		default:
 			err = d.maintenanceFailed(ctx, r)
 		}
 		if err != nil {
@@ -248,6 +255,77 @@ func (d *Dispatcher) backupText(ctx context.Context, planName string, runs []*en
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// scrubSummary 是 plan.ScrubSummary 里通知用到的字段。
+type scrubSummary struct {
+	Suspects []struct {
+		Path string `json:"path"`
+	} `json:"suspects"`
+	SuspectCount int      `json:"suspectCount"`
+	FileErrors   int      `json:"fileErrors"`
+	Errors       []string `json:"errors"`
+}
+
+// scrubDone 在源文件检查有发现或失败时通知任务选的渠道（docs/05 §14.6）。
+func (d *Dispatcher) scrubDone(ctx context.Context, r *engine.Record) error {
+	p, err := d.svc.db.Queries().GetPlan(ctx, r.PlanID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rule := ParseRule(p.NotifyJson)
+	if len(rule.Channels) == 0 || !slices.Contains(rule.Events, RuleScrub) || !d.once(r.ID) {
+		return nil
+	}
+	name := r.RepositoryID
+	if repo, err := d.svc.db.Queries().GetRepository(ctx, r.RepositoryID); err == nil {
+		name = repo.Name
+	}
+	inst := d.svc.InstanceName(ctx)
+	m := Message{Event: EventScrubWarning, Level: LevelWarning, Instance: inst, Plan: p.Name,
+		Title: fmt.Sprintf("[%s] 源文件疑似损坏：%s", inst, p.Name)}
+	var sum scrubSummary
+	_ = json.Unmarshal(r.Summary, &sum)
+	if r.Status == engine.StatusFailed {
+		m.Event, m.Level, m.Title = EventScrubFailed, LevelError, fmt.Sprintf("[%s] 源文件检查失败：%s", inst, p.Name)
+	} else if sum.SuspectCount == 0 {
+		m.Title = fmt.Sprintf("[%s] 源文件读取失败：%s", inst, p.Name)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "任务：%s\n仓库：%s\n", p.Name, name)
+	if r.StartedAt != nil && r.FinishedAt != nil {
+		fmt.Fprintf(&b, "开始：%s，耗时 %s\n", r.StartedAt.In(d.Loc).Format("2006-01-02 15:04:05"), duration(r.FinishedAt.Sub(*r.StartedAt)))
+	}
+	if sum.SuspectCount > 0 {
+		fmt.Fprintf(&b, "\n%d 个文件内容变了，但大小和修改时间没变，可能已经损坏：\n", sum.SuspectCount)
+		for i, f := range sum.Suspects {
+			if i == 10 {
+				b.WriteString("  …\n")
+				break
+			}
+			fmt.Fprintf(&b, "  %s\n", truncateRunes(f.Path, 300))
+		}
+		b.WriteString("损坏前的内容还在快照里，可以在任务详情里恢复。\n")
+	}
+	if sum.FileErrors > 0 {
+		fmt.Fprintf(&b, "\n%d 个文件读取失败：\n", sum.FileErrors)
+		for i, e := range sum.Errors {
+			if i == 10 {
+				b.WriteString("  …\n")
+				break
+			}
+			fmt.Fprintf(&b, "  %s\n", truncateRunes(e, 300))
+		}
+	}
+	if r.Status == engine.StatusFailed && r.Error != "" {
+		fmt.Fprintf(&b, "错误：%s\n", firstLines(r.Error, 3))
+	}
+	m.Text = strings.TrimRight(b.String(), "\n")
+	d.svc.Send(ctx, rule.Channels, m)
+	return nil
 }
 
 func (d *Dispatcher) maintenanceFailed(ctx context.Context, r *engine.Record) error {

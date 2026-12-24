@@ -41,6 +41,17 @@ r forget -- forget --tag eb-plan-p1 --group-by '""' --keep-tag eb-keep --keep-la
 sid=$(sg docker -c "docker run --rm --user 1000:1000 --entrypoint restic -e RESTIC_REPOSITORY=/repo -e RESTIC_PASSWORD=sample-pass-1 -v $W/repo:/repo easybackup:local --json snapshots" | sed -n 's/.*"id":"\([0-9a-f]*\)".*/\1/p' | head -1)
 r tag-add -- tag --add eb-keep "$sid"
 r restore -- restore latest --target /restore/r1 --verify
+# 源文件检查（docs/05 §14）：改一个字节并改回修改时间（疑似损坏），另一个文件正常修改，再强制重读后比较
+id_of() { sg docker -c "docker run --rm --user 1000:1000 --entrypoint restic -e RESTIC_REPOSITORY=/repo -e RESTIC_PASSWORD=sample-pass-1 -v $W/repo:/repo easybackup:local --json snapshots $*" | grep -o '"id":"[0-9a-f]*"' | tail -1 | cut -d'"' -f4; }
+base=$(id_of --tag eb-plan-p1)
+m=$(stat -c %y "$W/src/photos/sub/b.txt")
+printf 'W' | dd of="$W/src/photos/sub/b.txt" bs=1 seek=0 conv=notrunc 2>/dev/null
+touch -d "$m" "$W/src/photos/sub/b.txt"
+echo again >> "$W/src/photos/a.txt"
+r backup-force -- backup --force --host eb-sample#scrub --tag eb-scrub-p1 /sources/photos
+scrub=$(id_of --tag eb-scrub-p1)
+r diff -- diff "$base" "$scrub"
+r ls -- ls "$scrub"
 r check -- check
 r check-subset -- check --read-data-subset 10%
 r prune -- prune

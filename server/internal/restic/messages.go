@@ -123,6 +123,21 @@ type TagChanged struct {
 	NewSnapshotID string `json:"new_snapshot_id"`
 }
 
+// Change 是 diff 的一项（message_type=change）。Modifier 是 restic diff 的标记：+ - U M T ?（docs/05 §14.2）。
+type Change struct {
+	Path     string `json:"path"`
+	Modifier string `json:"modifier"`
+}
+
+// Node 是 ls 的一项（message_type=node），只取比较用的字段。
+type Node struct {
+	Name  string    `json:"name"`
+	Type  string    `json:"type"`
+	Path  string    `json:"path"`
+	Size  int64     `json:"size"`
+	Mtime time.Time `json:"mtime"`
+}
+
 // Initialized 是 init 的输出。
 type Initialized struct {
 	ID string `json:"id"`

@@ -70,11 +70,19 @@ interface OtherSummary {
   restore?: { files_restored?: number; bytes_restored?: number }
   prune?: { bytes?: { remove_total?: number } }
   check?: { num_errors?: number }
+  // 源文件检查（ScrubSummary）
+  suspectCount?: number
+  fileErrors?: number
+  // 覆盖源文件（kind 是 restore）
+  mode?: string
+  files?: { error?: string }[]
 }
 function summaryText(rs: Run[]): string {
   const first = rs[0]
   if (!first) return ''
   const o = first.summary as OtherSummary
+  if (first.kind === 'restore' && o.mode === 'replace')
+    return t('runs.summaryReplace', { n: (o.files ?? []).filter((f) => !f.error).length })
   if (first.kind === 'restore' && o.restore)
     return t('runs.summaryRestore', {
       files: o.restore.files_restored ?? 0,
@@ -86,6 +94,14 @@ function summaryText(rs: Run[]): string {
     return o.check.num_errors
       ? t('runs.summaryCheckErrors', { n: o.check.num_errors })
       : t('runs.summaryCheck')
+  if (first.kind === 'scrub' && (first.status === 'success' || first.status === 'warning')) {
+    const parts: string[] = []
+    if (o.suspectCount) parts.push(t('runs.summaryScrubFound', { n: o.suspectCount }))
+    if (o.fileErrors) parts.push(t('runs.summaryScrubUnreadable', { n: o.fileErrors }))
+    const files = (first.summary as BackupSummary & { backup?: { total_files_processed?: number } }).backup
+      ?.total_files_processed
+    return parts.length ? parts.join(' · ') : t('runs.summaryScrub', { files: files ?? 0 })
+  }
   if (first.kind !== 'backup') return ''
   let files = 0
   let bytes = 0

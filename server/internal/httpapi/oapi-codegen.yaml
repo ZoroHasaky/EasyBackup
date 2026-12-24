@@ -11,3 +11,6 @@ output-options:
   # 手写实现的接口（download.go）：响应是流式的压缩包，要等 restic 开始输出才写响应头
   exclude-operation-ids:
     - downloadSnapshot
+    # preview.go：原样返回文件内容，支持 Range
+    - getScrubFile
+    - getRestoredFile

@@ -163,6 +163,9 @@ func NewRouter(s *Server, trustedProxies []netip.Prefix) http.Handler {
 		api.Get("/openapi.yaml", openapiHandler)
 		// 下载快照是流式的压缩包，也不经过生成的代码
 		api.Get("/repositories/{id}/snapshots/{sid}/download", s.downloadHandler)
+		// 预览源文件检查报告的文件、恢复出来的文件：原样返回文件内容（docs/05 §14.12）
+		api.Get("/plans/{id}/scrub/file", s.scrubFileHandler)
+		api.Get("/runs/{id}/file", s.restoredFileHandler)
 		strict := NewStrictHandlerWithOptions(s, []StrictMiddlewareFunc{s.authMiddleware}, StrictHTTPServerOptions{
 			// 请求体解析失败：超过大小限制时是 413，其余是 400
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {

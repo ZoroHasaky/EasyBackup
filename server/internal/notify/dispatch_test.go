@@ -56,16 +56,16 @@ func TestDispatcher(t *testing.T) {
 	}
 	for id, nj := range map[string]string{"p-default": "{}", "p-success": rule(RuleSuccess), "p-none": `{"channels":[],"events":["failed"]}`} {
 		if err := q.CreatePlan(ctx, store.CreatePlanParams{ID: id, Name: id, Enabled: 1, SourcesJson: `["a"]`, ExcludesJson: "[]", OptionsJson: "{}",
-			RetentionJson: "{}", NotifyJson: nj, CreatedAt: now, UpdatedAt: now}); err != nil {
+			RetentionJson: "{}", NotifyJson: nj, ScrubJson: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// 默认规则：事件是警告和失败，但没有渠道
-	if r := ParseRule("{}"); len(r.Channels) != 0 || strings.Join(r.Events, ",") != "warning,failed" {
+	if r := ParseRule("{}"); len(r.Channels) != 0 || strings.Join(r.Events, ",") != "warning,failed,scrub" {
 		t.Fatalf("%+v", r)
 	}
 	if err := q.UpdatePlan(ctx, store.UpdatePlanParams{ID: "p-default", Name: "p-default", Enabled: 1, SourcesJson: `["a"]`, ExcludesJson: "[]",
-		OptionsJson: "{}", RetentionJson: "{}", NotifyJson: `{"channels":["` + ch.ID + `"]}`, UpdatedAt: now}); err != nil {
+		OptionsJson: "{}", RetentionJson: "{}", NotifyJson: `{"channels":["` + ch.ID + `"]}`, ScrubJson: "{}", UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -172,6 +172,43 @@ func TestDispatcher(t *testing.T) {
 	if count() != 3 || got[2]["event"] != EventCheckFailed || !strings.Contains(got[2]["title"].(string), "仓库校验失败：oss-repo") ||
 		!strings.Contains(got[2]["text"].(string), "repository contains errors") {
 		t.Fatalf("%v", got)
+	}
+
+	// 源文件检查（docs/05 §14.6）：有发现或失败时发给任务的渠道，没有发现时不发；没有勾选 scrub 的任务不发
+	scrub := func(planID, status string, err error) {
+		t.Helper()
+		id, qerr := eng.Enqueue(ctx, engine.Job{Kind: engine.KindScrub, Trigger: engine.TriggerSchedule, PlanID: planID, RepositoryID: "dav",
+			Op: func(context.Context, *engine.Run) engine.Result {
+				return engine.Result{Status: status, Err: err, Summary: map[string]any{
+					"suspects": []map[string]any{{"path": "/sources/photos/a.jpg"}}, "suspectCount": 1, "fileErrors": 1,
+					"errors": []string{"/sources/photos/b.jpg: input/output error"}}}
+			}})
+		if qerr != nil {
+			t.Fatal(qerr)
+		}
+		for range 200 {
+			if r, _ := eng.Get(ctx, id); r.Status != engine.StatusQueued && r.Status != engine.StatusRunning {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond)
+		s.Wait()
+	}
+	scrub("p-default", engine.StatusSuccess, nil)
+	scrub("p-success", engine.StatusWarning, nil)
+	if count() != 3 {
+		t.Fatalf("%v", got)
+	}
+	scrub("p-default", engine.StatusWarning, nil)
+	if count() != 4 || got[3]["event"] != EventScrubWarning || !strings.Contains(got[3]["title"].(string), "源文件疑似损坏：p-default") ||
+		!strings.Contains(got[3]["text"].(string), "/sources/photos/a.jpg") || !strings.Contains(got[3]["text"].(string), "input/output error") ||
+		!strings.Contains(got[3]["text"].(string), "仓库：dav-repo") {
+		t.Fatalf("%v", got[3])
+	}
+	scrub("p-default", "", errors.New("this plan has no snapshot in the repository yet"))
+	if count() != 5 || got[4]["event"] != EventScrubFailed || !strings.Contains(got[4]["text"].(string), "no snapshot") {
+		t.Fatalf("%v", got[4])
 	}
 
 	// ValidateRule：未知事件、不存在的渠道

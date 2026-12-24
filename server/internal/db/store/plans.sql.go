@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 )
 
 const addPlanTarget = `-- name: AddPlanTarget :exec
@@ -69,8 +70,8 @@ func (q *Queries) CountPlansOfRepository(ctx context.Context, repositoryID strin
 
 const createPlan = `-- name: CreatePlan :exec
 INSERT INTO plans (id, name, enabled, sources_json, excludes_json, options_json, cron, retention_json, notify_json,
-                   created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   scrub_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreatePlanParams struct {
@@ -83,6 +84,7 @@ type CreatePlanParams struct {
 	Cron          string
 	RetentionJson string
 	NotifyJson    string
+	ScrubJson     string
 	CreatedAt     int64
 	UpdatedAt     int64
 }
@@ -98,6 +100,7 @@ func (q *Queries) CreatePlan(ctx context.Context, arg CreatePlanParams) error {
 		arg.Cron,
 		arg.RetentionJson,
 		arg.NotifyJson,
+		arg.ScrubJson,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -125,8 +128,25 @@ func (q *Queries) DeletePlanTargets(ctx context.Context, planID string) error {
 	return err
 }
 
+const deleteScrubIgnore = `-- name: DeleteScrubIgnore :execrows
+DELETE FROM scrub_ignores WHERE plan_id = ? AND id = ?
+`
+
+type DeleteScrubIgnoreParams struct {
+	PlanID string
+	ID     string
+}
+
+func (q *Queries) DeleteScrubIgnore(ctx context.Context, arg DeleteScrubIgnoreParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteScrubIgnore, arg.PlanID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getPlan = `-- name: GetPlan :one
-SELECT id, name, enabled, sources_json, excludes_json, options_json, cron, retention_json, notify_json, created_at, updated_at FROM plans WHERE id = ?
+SELECT id, name, enabled, sources_json, excludes_json, options_json, cron, retention_json, notify_json, created_at, updated_at, scrub_json FROM plans WHERE id = ?
 `
 
 func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
@@ -144,8 +164,81 @@ func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
 		&i.NotifyJson,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ScrubJson,
 	)
 	return i, err
+}
+
+const lastScrubRun = `-- name: LastScrubRun :one
+SELECT id, kind, "trigger", plan_id, repository_id, group_id, status, queued_at, started_at, finished_at, snapshot_id, summary_json, error, log_file FROM runs WHERE plan_id = ? AND kind = 'scrub' ORDER BY queued_at DESC LIMIT 1
+`
+
+// Latest scrub run of a plan (docs/05 14.5).
+func (q *Queries) LastScrubRun(ctx context.Context, planID sql.NullString) (Run, error) {
+	row := q.db.QueryRowContext(ctx, lastScrubRun, planID)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Trigger,
+		&i.PlanID,
+		&i.RepositoryID,
+		&i.GroupID,
+		&i.Status,
+		&i.QueuedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.SnapshotID,
+		&i.SummaryJson,
+		&i.Error,
+		&i.LogFile,
+	)
+	return i, err
+}
+
+const listLastScrubRuns = `-- name: ListLastScrubRuns :many
+SELECT r.id, r.kind, r."trigger", r.plan_id, r.repository_id, r.group_id, r.status, r.queued_at, r.started_at, r.finished_at, r.snapshot_id, r.summary_json, r.error, r.log_file FROM runs r
+JOIN (SELECT plan_id, max(queued_at) AS q FROM runs WHERE kind = 'scrub' AND plan_id IS NOT NULL GROUP BY plan_id) m
+  ON r.plan_id = m.plan_id AND r.queued_at = m.q
+WHERE r.kind = 'scrub'
+`
+
+func (q *Queries) ListLastScrubRuns(ctx context.Context) ([]Run, error) {
+	rows, err := q.db.QueryContext(ctx, listLastScrubRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Trigger,
+			&i.PlanID,
+			&i.RepositoryID,
+			&i.GroupID,
+			&i.Status,
+			&i.QueuedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.SnapshotID,
+			&i.SummaryJson,
+			&i.Error,
+			&i.LogFile,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPlanTargets = `-- name: ListPlanTargets :many
@@ -177,7 +270,7 @@ func (q *Queries) ListPlanTargets(ctx context.Context) ([]PlanTarget, error) {
 
 const listPlans = `-- name: ListPlans :many
 
-SELECT id, name, enabled, sources_json, excludes_json, options_json, cron, retention_json, notify_json, created_at, updated_at FROM plans ORDER BY name
+SELECT id, name, enabled, sources_json, excludes_json, options_json, cron, retention_json, notify_json, created_at, updated_at, scrub_json FROM plans ORDER BY name
 `
 
 // Keep this file ASCII-only: sqlc v1.31 miscomputes query offsets when comments contain multi-byte characters.
@@ -202,6 +295,41 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 			&i.NotifyJson,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ScrubJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScrubIgnores = `-- name: ListScrubIgnores :many
+SELECT id, plan_id, path, size, mtime, created_at FROM scrub_ignores WHERE plan_id = ? ORDER BY path
+`
+
+func (q *Queries) ListScrubIgnores(ctx context.Context, planID string) ([]ScrubIgnore, error) {
+	rows, err := q.db.QueryContext(ctx, listScrubIgnores, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ScrubIgnore{}
+	for rows.Next() {
+		var i ScrubIgnore
+		if err := rows.Scan(
+			&i.ID,
+			&i.PlanID,
+			&i.Path,
+			&i.Size,
+			&i.Mtime,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -258,10 +386,25 @@ func (q *Queries) SetPlanEnabled(ctx context.Context, arg SetPlanEnabledParams) 
 	return err
 }
 
+const setPlanScrub = `-- name: SetPlanScrub :exec
+UPDATE plans SET scrub_json = ?, updated_at = ? WHERE id = ?
+`
+
+type SetPlanScrubParams struct {
+	ScrubJson string
+	UpdatedAt int64
+	ID        string
+}
+
+func (q *Queries) SetPlanScrub(ctx context.Context, arg SetPlanScrubParams) error {
+	_, err := q.db.ExecContext(ctx, setPlanScrub, arg.ScrubJson, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const updatePlan = `-- name: UpdatePlan :exec
 UPDATE plans
 SET name = ?, enabled = ?, sources_json = ?, excludes_json = ?, options_json = ?, cron = ?, retention_json = ?,
-    notify_json = ?, updated_at = ?
+    notify_json = ?, scrub_json = ?, updated_at = ?
 WHERE id = ?
 `
 
@@ -274,6 +417,7 @@ type UpdatePlanParams struct {
 	Cron          string
 	RetentionJson string
 	NotifyJson    string
+	ScrubJson     string
 	UpdatedAt     int64
 	ID            string
 }
@@ -288,8 +432,35 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) error {
 		arg.Cron,
 		arg.RetentionJson,
 		arg.NotifyJson,
+		arg.ScrubJson,
 		arg.UpdatedAt,
 		arg.ID,
+	)
+	return err
+}
+
+const upsertScrubIgnore = `-- name: UpsertScrubIgnore :exec
+INSERT INTO scrub_ignores (id, plan_id, path, size, mtime, created_at) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (plan_id, path) DO UPDATE SET size = excluded.size, mtime = excluded.mtime, created_at = excluded.created_at
+`
+
+type UpsertScrubIgnoreParams struct {
+	ID        string
+	PlanID    string
+	Path      string
+	Size      int64
+	Mtime     string
+	CreatedAt int64
+}
+
+func (q *Queries) UpsertScrubIgnore(ctx context.Context, arg UpsertScrubIgnoreParams) error {
+	_, err := q.db.ExecContext(ctx, upsertScrubIgnore,
+		arg.ID,
+		arg.PlanID,
+		arg.Path,
+		arg.Size,
+		arg.Mtime,
+		arg.CreatedAt,
 	)
 	return err
 }

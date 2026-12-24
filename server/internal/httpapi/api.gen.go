@@ -21,6 +21,7 @@ const (
 	CheckFailed AlertKind = "check_failed"
 	KitMissing  AlertKind = "kit_missing"
 	PlanFailed  AlertKind = "plan_failed"
+	ScrubFound  AlertKind = "scrub_found"
 )
 
 // Valid indicates whether the value is a known member of the AlertKind enum.
@@ -31,6 +32,8 @@ func (e AlertKind) Valid() bool {
 	case KitMissing:
 		return true
 	case PlanFailed:
+		return true
+	case ScrubFound:
 		return true
 	default:
 		return false
@@ -133,6 +136,7 @@ func (e NotifyConfigSecurity) Valid() bool {
 // Defines values for NotifyRuleEvents.
 const (
 	NotifyRuleEventsFailed  NotifyRuleEvents = "failed"
+	NotifyRuleEventsScrub   NotifyRuleEvents = "scrub"
 	NotifyRuleEventsSuccess NotifyRuleEvents = "success"
 	NotifyRuleEventsWarning NotifyRuleEvents = "warning"
 )
@@ -141,6 +145,8 @@ const (
 func (e NotifyRuleEvents) Valid() bool {
 	switch e {
 	case NotifyRuleEventsFailed:
+		return true
+	case NotifyRuleEventsScrub:
 		return true
 	case NotifyRuleEventsSuccess:
 		return true
@@ -235,6 +241,7 @@ const (
 	RunKindCheck    RunKind = "check"
 	RunKindPrune    RunKind = "prune"
 	RunKindRestore  RunKind = "restore"
+	RunKindScrub    RunKind = "scrub"
 	RunKindSelftest RunKind = "selftest"
 )
 
@@ -248,6 +255,8 @@ func (e RunKind) Valid() bool {
 	case RunKindPrune:
 		return true
 	case RunKindRestore:
+		return true
+	case RunKindScrub:
 		return true
 	case RunKindSelftest:
 		return true
@@ -450,22 +459,30 @@ type Alert struct {
 	// At 运行或校验的时间
 	At *time.Time `json:"at,omitempty"`
 
+	// Count scrub_found：疑似损坏和读不了的文件数
+	Count *int `json:"count,omitempty"`
+
 	// GroupId plan_failed：那次运行的分组 ID
 	GroupId *string `json:"groupId,omitempty"`
 
 	// Id 任务或仓库的 ID
 	Id openapi_types.UUID `json:"id"`
 
-	// Kind plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据
+	// Kind plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据；
+	// scrub_found 是任务最近一次源文件检查发现疑似损坏或读不了的文件，或者检查失败
 	Kind AlertKind `json:"kind"`
 	Name string    `json:"name"`
+
+	// RunId scrub_found：那次检查的运行 ID
+	RunId *string `json:"runId,omitempty"`
 
 	// Status 一次任务运行的整体结果（docs/03 §4.2）：有运行中的是 running，其次是 queued；全部成功是 success，
 	// 成功但有警告是 warning；有成功也有失败是 partial；全部失败是 failed（全部已取消或全部已中断时是这两种）。
 	Status *GroupStatus `json:"status,omitempty"`
 }
 
-// AlertKind plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据
+// AlertKind plan_failed 是任务最近一次运行失败或部分成功；check_failed 是仓库最近一次校验发现问题；kit_missing 是仓库还没有下载过恢复凭据；
+// scrub_found 是任务最近一次源文件检查发现疑似损坏或读不了的文件，或者检查失败
 type AlertKind string
 
 // ApiToken defines model for ApiToken.
@@ -691,7 +708,8 @@ type NotifyRule struct {
 	// Channels 通知哪些渠道。删除渠道后它的 ID 留在这里，发送时跳过
 	Channels []openapi_types.UUID `json:"channels"`
 
-	// Events 通知哪些结果。warning 包含部分成功。请求里不传时是默认值 [warning, failed]，传空数组表示不通知
+	// Events 通知哪些结果。warning 包含部分成功；scrub 是源文件检查发现疑似损坏、读不了的文件或检查失败。
+	// 请求里不传时是默认值 [warning, failed, scrub]，传空数组表示不通知
 	Events *[]NotifyRuleEvents `json:"events,omitempty"`
 }
 
@@ -759,15 +777,19 @@ type Plan struct {
 	CreatedAt time.Time `json:"createdAt"`
 
 	// Cron 5 段 cron 表达式；为空表示只手动运行
-	Cron     string             `json:"cron"`
-	Enabled  bool               `json:"enabled"`
-	Excludes []string           `json:"excludes"`
-	Id       openapi_types.UUID `json:"id"`
-	LastRun  *PlanLastRun       `json:"lastRun,omitempty"`
-	Name     string             `json:"name"`
+	Cron      string             `json:"cron"`
+	Enabled   bool               `json:"enabled"`
+	Excludes  []string           `json:"excludes"`
+	Id        openapi_types.UUID `json:"id"`
+	LastRun   *PlanLastRun       `json:"lastRun,omitempty"`
+	LastScrub *Run               `json:"lastScrub,omitempty"`
+	Name      string             `json:"name"`
 
 	// NextRunAt 下一次按计划运行的时刻；停用或没有计划时没有
 	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
+
+	// NextScrubAt 下一次按计划检查的时刻；没有开启或任务停用时没有
+	NextScrubAt *time.Time `json:"nextScrubAt,omitempty"`
 
 	// Notify 任务的通知设置（docs/03 §10.2）。一次任务运行只发一条，列出每个目标的结果。响应里两个字段都有
 	Notify NotifyRule `json:"notify"`
@@ -777,6 +799,12 @@ type Plan struct {
 
 	// Retention 保留策略（docs/03 §4.3）。0 或不填表示这一项不保留；全部为 0 表示不清理
 	Retention Retention `json:"retention"`
+
+	// Scrub 源文件检查的设置（docs/05 §14.4）。默认关闭，每月 1 日 04:00
+	Scrub *ScrubSettings `json:"scrub,omitempty"`
+
+	// ScrubRepositoryId 检查实际用的目标仓库（设置里没有选或选的已经不是目标时，是第一个目标）
+	ScrubRepositoryId *openapi_types.UUID `json:"scrubRepositoryId,omitempty"`
 
 	// Sources 源目录，相对于 /sources 的路径
 	Sources []string `json:"sources"`
@@ -800,9 +828,12 @@ type PlanInput struct {
 	Options *PlanOptions `json:"options,omitempty"`
 
 	// Retention 保留策略（docs/03 §4.3）。0 或不填表示这一项不保留；全部为 0 表示不清理
-	Retention *Retention           `json:"retention,omitempty"`
-	Sources   []string             `json:"sources"`
-	Targets   []openapi_types.UUID `json:"targets"`
+	Retention *Retention `json:"retention,omitempty"`
+
+	// Scrub 源文件检查的设置（docs/05 §14.4）。默认关闭，每月 1 日 04:00
+	Scrub   *ScrubSettings       `json:"scrub,omitempty"`
+	Sources []string             `json:"sources"`
+	Targets []openapi_types.UUID `json:"targets"`
 }
 
 // PlanLastRun defines model for PlanLastRun.
@@ -1007,7 +1038,7 @@ type Run struct {
 	StartedAt    *time.Time         `json:"startedAt,omitempty"`
 	Status       RunStatus          `json:"status"`
 
-	// Summary 各类操作自己的汇总。selftest 是各步骤的结果（SelftestSummary）
+	// Summary 各类操作自己的汇总。selftest 是各步骤的结果（SelftestSummary），scrub 是 ScrubSummary
 	Summary map[string]any `json:"summary"`
 	Trigger RunTrigger     `json:"trigger"`
 }
@@ -1051,6 +1082,68 @@ type S3ConfigPreset string
 type SchedulePreview struct {
 	Next     []time.Time `json:"next"`
 	Timezone string      `json:"timezone"`
+}
+
+// ScrubFiles 要处理的文件（快照里的绝对路径）；不传或为空时是全部
+type ScrubFiles struct {
+	Files *[]string `json:"files,omitempty"`
+}
+
+// ScrubIgnore defines model for ScrubIgnore.
+type ScrubIgnore struct {
+	CreatedAt time.Time          `json:"createdAt"`
+	Id        openapi_types.UUID `json:"id"`
+	Mtime     time.Time          `json:"mtime"`
+	Path      string             `json:"path"`
+	Size      int64              `json:"size"`
+}
+
+// ScrubSettings 源文件检查的设置（docs/05 §14.4）。默认关闭，每月 1 日 04:00
+type ScrubSettings struct {
+	// Cron 5 段 cron 表达式；请求里为空时用默认值 0 4 1 * *
+	Cron    string `json:"cron"`
+	Enabled bool   `json:"enabled"`
+
+	// RepositoryId 在哪个目标上检查，必须是任务的目标之一；不传时用第一个目标
+	RepositoryId *openapi_types.UUID `json:"repositoryId,omitempty"`
+}
+
+// ScrubSummary 一次源文件检查的汇总（运行记录的 summary）
+type ScrubSummary struct {
+	// BaselineId 比较用的快照，疑似损坏的文件在它里面是损坏前的内容
+	BaselineId   *string    `json:"baselineId,omitempty"`
+	BaselineTime *time.Time `json:"baselineTime,omitempty"`
+
+	// Changed 正常修改过的文件数（修改时间或大小变了）
+	Changed int `json:"changed"`
+
+	// CleanupError 删除临时快照失败的原因，下一次检查会再清
+	CleanupError *string `json:"cleanupError,omitempty"`
+
+	// Errors 读不了的文件的前 20 条（路径和错误）
+	Errors *[]string `json:"errors,omitempty"`
+
+	// FileErrors 读不了的文件数
+	FileErrors *int `json:"fileErrors,omitempty"`
+
+	// Ignored 标为忽略而没有报告的文件数
+	Ignored      *int `json:"ignored,omitempty"`
+	SuspectCount int  `json:"suspectCount"`
+
+	// Suspects 疑似损坏的文件，最多 200 条，其余在运行日志里
+	Suspects []ScrubSuspect `json:"suspects"`
+
+	// Unreadable errors 里那几个文件，检查时的大小和修改时间（读不出时为 0 和零时刻）
+	Unreadable *[]ScrubSuspect `json:"unreadable,omitempty"`
+}
+
+// ScrubSuspect defines model for ScrubSuspect.
+type ScrubSuspect struct {
+	Mtime time.Time `json:"mtime"`
+
+	// Path 快照里的绝对路径（/sources/...）
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 // Settings defines model for Settings.
@@ -1395,6 +1488,12 @@ type UpdatePlanJSONRequestBody = PlanInput
 // SetPlanEnabledJSONRequestBody defines body for SetPlanEnabled for application/json ContentType.
 type SetPlanEnabledJSONRequestBody SetPlanEnabledJSONBody
 
+// AddScrubIgnoresJSONRequestBody defines body for AddScrubIgnores for application/json ContentType.
+type AddScrubIgnoresJSONRequestBody = ScrubFiles
+
+// RestoreScrubSuspectsJSONRequestBody defines body for RestoreScrubSuspects for application/json ContentType.
+type RestoreScrubSuspectsJSONRequestBody = ScrubFiles
+
 // CreateRepositoryJSONRequestBody defines body for CreateRepository for application/json ContentType.
 type CreateRepositoryJSONRequestBody = RepositoryCreateInput
 
@@ -1409,6 +1508,9 @@ type GetRecoveryKitJSONRequestBody GetRecoveryKitJSONBody
 
 // RestoreSnapshotJSONRequestBody defines body for RestoreSnapshot for application/json ContentType.
 type RestoreSnapshotJSONRequestBody = RestoreInput
+
+// ReplaceSourcesJSONRequestBody defines body for ReplaceSources for application/json ContentType.
+type ReplaceSourcesJSONRequestBody = ScrubFiles
 
 // UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
 type UpdateSettingsJSONRequestBody = Settings
@@ -1499,6 +1601,21 @@ type ServerInterface interface {
 	// RunPlan 立即运行
 	// (POST /plans/{id}/run)
 	RunPlan(w http.ResponseWriter, r *http.Request, id Id)
+	// ScrubPlan 立即做一次源文件检查
+	// (POST /plans/{id}/scrub)
+	ScrubPlan(w http.ResponseWriter, r *http.Request, id Id)
+	// ListScrubIgnores 标为“忽略”的文件
+	// (GET /plans/{id}/scrub/ignores)
+	ListScrubIgnores(w http.ResponseWriter, r *http.Request, id Id)
+	// AddScrubIgnores 把最近一次检查报告的文件标为“忽略”
+	// (POST /plans/{id}/scrub/ignores)
+	AddScrubIgnores(w http.ResponseWriter, r *http.Request, id Id)
+	// DeleteScrubIgnore 取消忽略
+	// (DELETE /plans/{id}/scrub/ignores/{ignoreId})
+	DeleteScrubIgnore(w http.ResponseWriter, r *http.Request, id Id, ignoreId openapi_types.UUID)
+	// RestoreScrubSuspects 把疑似损坏、读不了的文件恢复到 /restore
+	// (POST /plans/{id}/scrub/restore)
+	RestoreScrubSuspects(w http.ResponseWriter, r *http.Request, id Id)
 	// ListPlanSnapshots 任务的快照（各目标的都在，用 repositoryId 区分）
 	// (GET /plans/{id}/snapshots)
 	ListPlanSnapshots(w http.ResponseWriter, r *http.Request, id Id)
@@ -1571,6 +1688,9 @@ type ServerInterface interface {
 	// GetRunLog 运行日志
 	// (GET /runs/{id}/log)
 	GetRunLog(w http.ResponseWriter, r *http.Request, id Id, params GetRunLogParams)
+	// ReplaceSources 用恢复出来的文件覆盖源文件
+	// (POST /runs/{id}/replace)
+	ReplaceSources(w http.ResponseWriter, r *http.Request, id Id)
 	// PreviewSchedule cron 表达式接下来几次运行的时刻
 	// (GET /schedule/preview)
 	PreviewSchedule(w http.ResponseWriter, r *http.Request, params PreviewScheduleParams)
@@ -1762,6 +1882,36 @@ func (_ Unimplemented) RunPlan(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ScrubPlan 立即做一次源文件检查
+// (POST /plans/{id}/scrub)
+func (_ Unimplemented) ScrubPlan(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListScrubIgnores 标为“忽略”的文件
+// (GET /plans/{id}/scrub/ignores)
+func (_ Unimplemented) ListScrubIgnores(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AddScrubIgnores 把最近一次检查报告的文件标为“忽略”
+// (POST /plans/{id}/scrub/ignores)
+func (_ Unimplemented) AddScrubIgnores(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteScrubIgnore 取消忽略
+// (DELETE /plans/{id}/scrub/ignores/{ignoreId})
+func (_ Unimplemented) DeleteScrubIgnore(w http.ResponseWriter, r *http.Request, id Id, ignoreId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreScrubSuspects 把疑似损坏、读不了的文件恢复到 /restore
+// (POST /plans/{id}/scrub/restore)
+func (_ Unimplemented) RestoreScrubSuspects(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListPlanSnapshots 任务的快照（各目标的都在，用 repositoryId 区分）
 // (GET /plans/{id}/snapshots)
 func (_ Unimplemented) ListPlanSnapshots(w http.ResponseWriter, r *http.Request, id Id) {
@@ -1903,6 +2053,12 @@ func (_ Unimplemented) CancelRun(w http.ResponseWriter, r *http.Request, id Id) 
 // GetRunLog 运行日志
 // (GET /runs/{id}/log)
 func (_ Unimplemented) GetRunLog(w http.ResponseWriter, r *http.Request, id Id, params GetRunLogParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReplaceSources 用恢复出来的文件覆盖源文件
+// (POST /runs/{id}/replace)
+func (_ Unimplemented) ReplaceSources(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2486,6 +2642,145 @@ func (siw *ServerInterfaceWrapper) RunPlan(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RunPlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ScrubPlan operation middleware
+func (siw *ServerInterfaceWrapper) ScrubPlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ScrubPlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListScrubIgnores operation middleware
+func (siw *ServerInterfaceWrapper) ListScrubIgnores(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListScrubIgnores(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddScrubIgnores operation middleware
+func (siw *ServerInterfaceWrapper) AddScrubIgnores(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddScrubIgnores(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteScrubIgnore operation middleware
+func (siw *ServerInterfaceWrapper) DeleteScrubIgnore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ignoreId" -------------
+	var ignoreId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ignoreId", chi.URLParam(r, "ignoreId"), &ignoreId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ignoreId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteScrubIgnore(w, r, id, ignoreId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreScrubSuspects operation middleware
+func (siw *ServerInterfaceWrapper) RestoreScrubSuspects(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreScrubSuspects(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3204,6 +3499,32 @@ func (siw *ServerInterfaceWrapper) GetRunLog(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ReplaceSources operation middleware
+func (siw *ServerInterfaceWrapper) ReplaceSources(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReplaceSources(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewSchedule operation middleware
 func (siw *ServerInterfaceWrapper) PreviewSchedule(w http.ResponseWriter, r *http.Request) {
 
@@ -3720,6 +4041,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/runs/{id}/cancel", wrapper.CancelRun)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/runs/{id}/replace", wrapper.ReplaceSources)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/repositories", wrapper.ListRepositories)
 	})
 	r.Group(func(r chi.Router) {
@@ -3793,6 +4117,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/plans/{id}/cancel", wrapper.CancelPlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/plans/{id}/scrub", wrapper.ScrubPlan)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/plans/{id}/scrub/restore", wrapper.RestoreScrubSuspects)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/plans/{id}/scrub/ignores", wrapper.ListScrubIgnores)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/plans/{id}/scrub/ignores", wrapper.AddScrubIgnores)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/plans/{id}/scrub/ignores/{ignoreId}", wrapper.DeleteScrubIgnore)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/plans/{id}/snapshots", wrapper.ListPlanSnapshots)
@@ -4676,6 +5015,198 @@ type RunPlandefaultJSONResponse struct {
 }
 
 func (response RunPlandefaultJSONResponse) VisitRunPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ScrubPlanRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ScrubPlanResponseObject interface {
+	VisitScrubPlanResponse(w http.ResponseWriter) error
+}
+
+type ScrubPlan202JSONResponse Run
+
+func (response ScrubPlan202JSONResponse) VisitScrubPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ScrubPlandefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ScrubPlandefaultJSONResponse) VisitScrubPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListScrubIgnoresRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListScrubIgnoresResponseObject interface {
+	VisitListScrubIgnoresResponse(w http.ResponseWriter) error
+}
+
+type ListScrubIgnores200JSONResponse []ScrubIgnore
+
+func (response ListScrubIgnores200JSONResponse) VisitListScrubIgnoresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListScrubIgnoresdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListScrubIgnoresdefaultJSONResponse) VisitListScrubIgnoresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddScrubIgnoresRequestObject struct {
+	Id   Id `json:"id"`
+	Body *AddScrubIgnoresJSONRequestBody
+}
+
+type AddScrubIgnoresResponseObject interface {
+	VisitAddScrubIgnoresResponse(w http.ResponseWriter) error
+}
+
+type AddScrubIgnores200JSONResponse []ScrubIgnore
+
+func (response AddScrubIgnores200JSONResponse) VisitAddScrubIgnoresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddScrubIgnoresdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response AddScrubIgnoresdefaultJSONResponse) VisitAddScrubIgnoresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteScrubIgnoreRequestObject struct {
+	Id       Id                 `json:"id"`
+	IgnoreId openapi_types.UUID `json:"ignoreId"`
+}
+
+type DeleteScrubIgnoreResponseObject interface {
+	VisitDeleteScrubIgnoreResponse(w http.ResponseWriter) error
+}
+
+type DeleteScrubIgnore204Response struct {
+}
+
+func (response DeleteScrubIgnore204Response) VisitDeleteScrubIgnoreResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteScrubIgnoredefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DeleteScrubIgnoredefaultJSONResponse) VisitDeleteScrubIgnoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreScrubSuspectsRequestObject struct {
+	Id   Id `json:"id"`
+	Body *RestoreScrubSuspectsJSONRequestBody
+}
+
+type RestoreScrubSuspectsResponseObject interface {
+	VisitRestoreScrubSuspectsResponse(w http.ResponseWriter) error
+}
+
+type RestoreScrubSuspects202JSONResponse Run
+
+func (response RestoreScrubSuspects202JSONResponse) VisitRestoreScrubSuspectsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreScrubSuspectsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RestoreScrubSuspectsdefaultJSONResponse) VisitRestoreScrubSuspectsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -5628,6 +6159,46 @@ func (response GetRunLogdefaultJSONResponse) VisitGetRunLogResponse(w http.Respo
 	return err
 }
 
+type ReplaceSourcesRequestObject struct {
+	Id   Id `json:"id"`
+	Body *ReplaceSourcesJSONRequestBody
+}
+
+type ReplaceSourcesResponseObject interface {
+	VisitReplaceSourcesResponse(w http.ResponseWriter) error
+}
+
+type ReplaceSources202JSONResponse Run
+
+func (response ReplaceSources202JSONResponse) VisitReplaceSourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplaceSourcesdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ReplaceSourcesdefaultJSONResponse) VisitReplaceSourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewScheduleRequestObject struct {
 	Params PreviewScheduleParams
 }
@@ -6375,6 +6946,21 @@ type StrictServerInterface interface {
 	// RunPlan 立即运行
 	// (POST /plans/{id}/run)
 	RunPlan(ctx context.Context, request RunPlanRequestObject) (RunPlanResponseObject, error)
+	// ScrubPlan 立即做一次源文件检查
+	// (POST /plans/{id}/scrub)
+	ScrubPlan(ctx context.Context, request ScrubPlanRequestObject) (ScrubPlanResponseObject, error)
+	// ListScrubIgnores 标为“忽略”的文件
+	// (GET /plans/{id}/scrub/ignores)
+	ListScrubIgnores(ctx context.Context, request ListScrubIgnoresRequestObject) (ListScrubIgnoresResponseObject, error)
+	// AddScrubIgnores 把最近一次检查报告的文件标为“忽略”
+	// (POST /plans/{id}/scrub/ignores)
+	AddScrubIgnores(ctx context.Context, request AddScrubIgnoresRequestObject) (AddScrubIgnoresResponseObject, error)
+	// DeleteScrubIgnore 取消忽略
+	// (DELETE /plans/{id}/scrub/ignores/{ignoreId})
+	DeleteScrubIgnore(ctx context.Context, request DeleteScrubIgnoreRequestObject) (DeleteScrubIgnoreResponseObject, error)
+	// RestoreScrubSuspects 把疑似损坏、读不了的文件恢复到 /restore
+	// (POST /plans/{id}/scrub/restore)
+	RestoreScrubSuspects(ctx context.Context, request RestoreScrubSuspectsRequestObject) (RestoreScrubSuspectsResponseObject, error)
 	// ListPlanSnapshots 任务的快照（各目标的都在，用 repositoryId 区分）
 	// (GET /plans/{id}/snapshots)
 	ListPlanSnapshots(ctx context.Context, request ListPlanSnapshotsRequestObject) (ListPlanSnapshotsResponseObject, error)
@@ -6447,6 +7033,9 @@ type StrictServerInterface interface {
 	// GetRunLog 运行日志
 	// (GET /runs/{id}/log)
 	GetRunLog(ctx context.Context, request GetRunLogRequestObject) (GetRunLogResponseObject, error)
+	// ReplaceSources 用恢复出来的文件覆盖源文件
+	// (POST /runs/{id}/replace)
+	ReplaceSources(ctx context.Context, request ReplaceSourcesRequestObject) (ReplaceSourcesResponseObject, error)
 	// PreviewSchedule cron 表达式接下来几次运行的时刻
 	// (GET /schedule/preview)
 	PreviewSchedule(ctx context.Context, request PreviewScheduleRequestObject) (PreviewScheduleResponseObject, error)
@@ -7160,6 +7749,151 @@ func (sh *strictHandler) RunPlan(w http.ResponseWriter, r *http.Request, id Id) 
 	}
 }
 
+// ScrubPlan operation middleware
+func (sh *strictHandler) ScrubPlan(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ScrubPlanRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ScrubPlan(ctx, request.(ScrubPlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ScrubPlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ScrubPlanResponseObject); ok {
+		if err := validResponse.VisitScrubPlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListScrubIgnores operation middleware
+func (sh *strictHandler) ListScrubIgnores(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListScrubIgnoresRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListScrubIgnores(ctx, request.(ListScrubIgnoresRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListScrubIgnores")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListScrubIgnoresResponseObject); ok {
+		if err := validResponse.VisitListScrubIgnoresResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddScrubIgnores operation middleware
+func (sh *strictHandler) AddScrubIgnores(w http.ResponseWriter, r *http.Request, id Id) {
+	var request AddScrubIgnoresRequestObject
+
+	request.Id = id
+
+	var body AddScrubIgnoresJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddScrubIgnores(ctx, request.(AddScrubIgnoresRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddScrubIgnores")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddScrubIgnoresResponseObject); ok {
+		if err := validResponse.VisitAddScrubIgnoresResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteScrubIgnore operation middleware
+func (sh *strictHandler) DeleteScrubIgnore(w http.ResponseWriter, r *http.Request, id Id, ignoreId openapi_types.UUID) {
+	var request DeleteScrubIgnoreRequestObject
+
+	request.Id = id
+	request.IgnoreId = ignoreId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteScrubIgnore(ctx, request.(DeleteScrubIgnoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteScrubIgnore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteScrubIgnoreResponseObject); ok {
+		if err := validResponse.VisitDeleteScrubIgnoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestoreScrubSuspects operation middleware
+func (sh *strictHandler) RestoreScrubSuspects(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RestoreScrubSuspectsRequestObject
+
+	request.Id = id
+
+	var body RestoreScrubSuspectsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RestoreScrubSuspects(ctx, request.(RestoreScrubSuspectsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestoreScrubSuspects")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestoreScrubSuspectsResponseObject); ok {
+		if err := validResponse.VisitRestoreScrubSuspectsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListPlanSnapshots operation middleware
 func (sh *strictHandler) ListPlanSnapshots(w http.ResponseWriter, r *http.Request, id Id) {
 	var request ListPlanSnapshotsRequestObject
@@ -7810,6 +8544,39 @@ func (sh *strictHandler) GetRunLog(w http.ResponseWriter, r *http.Request, id Id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetRunLogResponseObject); ok {
 		if err := validResponse.VisitGetRunLogResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReplaceSources operation middleware
+func (sh *strictHandler) ReplaceSources(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ReplaceSourcesRequestObject
+
+	request.Id = id
+
+	var body ReplaceSourcesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ReplaceSources(ctx, request.(ReplaceSourcesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReplaceSources")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReplaceSourcesResponseObject); ok {
+		if err := validResponse.VisitReplaceSourcesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

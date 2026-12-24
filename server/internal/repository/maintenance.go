@@ -120,6 +120,8 @@ type RestoreRequest struct {
 	// Target 是 RestoreNew 或 RestoreOriginal，服务端决定实际路径，不接受任意路径（docs/03 §6）
 	Target string
 	Verify bool
+	// Include 只恢复快照里的这些文件（源文件检查发现的疑似损坏的文件，docs/05 §14.5），只能恢复到新目录
+	Include []string
 }
 
 // RestoreSummary 是恢复的汇总，保存在运行记录的 summary 里。
@@ -129,12 +131,29 @@ type RestoreSummary struct {
 	Mode       string                 `json:"mode"`
 	SnapshotID string                 `json:"snapshotId"`
 	Verified   bool                   `json:"verified,omitempty"`
+	// Files 是只恢复的那些文件
+	Files []string `json:"files,omitempty"`
 }
+
+// maxIncludeFiles 是只恢复几个文件时的文件数上限（restic 的 --include 都在命令行上）。
+const maxIncludeFiles = 200
 
 // StartRestore 把恢复放进队列，排在最前面（docs/03 §5.2），返回运行 ID。
 func (s *Service) StartRestore(ctx context.Context, req RestoreRequest) (string, error) {
 	if err := s.snapshotExists(ctx, req.RepositoryID, req.SnapshotID); err != nil {
 		return "", err
+	}
+	if len(req.Include) > maxIncludeFiles {
+		return "", apierr.BadRequest(fmt.Sprintf("at most %d files can be restored this way; restore the whole snapshot instead", maxIncludeFiles)).WithDetails(map[string]any{"field": "files"})
+	}
+	for _, f := range req.Include {
+		// 快照里的绝对路径；restic 的 --include 是匹配规则，带通配符的会匹配到别的文件
+		if !strings.HasPrefix(f, "/") || strings.ContainsAny(f, "*?[\\") || strings.Contains(f, "/../") || strings.HasSuffix(f, "/..") {
+			return "", apierr.BadRequest("invalid file path: " + f).WithDetails(map[string]any{"field": "files"})
+		}
+	}
+	if len(req.Include) > 0 && req.Target != RestoreNew && req.Target != "" {
+		return "", apierr.BadRequest("selected files can only be restored to a new directory").WithDetails(map[string]any{"field": "target"})
 	}
 	row, err := s.db.Queries().GetSnapshot(ctx, store.GetSnapshotParams{RepositoryID: req.RepositoryID, SnapshotID: req.SnapshotID})
 	if err != nil {
@@ -185,8 +204,8 @@ func (s *Service) restore(ctx context.Context, run *engine.Run, req RestoreReque
 		return engine.Result{Err: err}
 	}
 	defer c.Close()
-	sum := &RestoreSummary{Target: filepath.ToSlash(target), Mode: req.Target, SnapshotID: req.SnapshotID, Verified: req.Verify}
-	run.Logf("restore snapshot %s from %s to %s (verify %v)", req.SnapshotID, c.Repo.Name, target, req.Verify)
+	sum := &RestoreSummary{Target: filepath.ToSlash(target), Mode: req.Target, SnapshotID: req.SnapshotID, Verified: req.Verify, Files: req.Include}
+	run.Logf("restore snapshot %s from %s to %s (verify %v, %d selected files)", req.SnapshotID, c.Repo.Name, target, req.Verify, len(req.Include))
 	if req.Target == RestoreNew {
 		if err := os.MkdirAll(target, 0o750); err != nil {
 			return engine.Result{Summary: sum, Err: err}
@@ -194,7 +213,7 @@ func (s *Service) restore(ctx context.Context, run *engine.Run, req RestoreReque
 	}
 	err = c.Session.Repo.RetryLocked(ctx, run.Logf, func() error {
 		r, err := c.Session.Repo.Restore(ctx, restic.RestoreRequest{
-			SnapshotID: req.SnapshotID, Target: target, Verify: req.Verify,
+			SnapshotID: req.SnapshotID, Target: target, Verify: req.Verify, Include: req.Include,
 			Progress: func(st restic.RestoreStatus) {
 				run.Progress(map[string]any{
 					"repositoryId": req.RepositoryID, "percent": st.PercentDone, "filesDone": st.FilesRestored + st.FilesSkipped,
@@ -290,6 +309,50 @@ func (s *Service) Download(ctx context.Context, req DownloadRequest, start func(
 	s.log.Info("snapshot download finished", "repository", req.RepositoryID, "snapshot", req.SnapshotID, "bytes", lw.n)
 	return nil
 }
+
+// DumpFile 把快照里的一个文件原样写到 w（预览源文件检查报告的文件，docs/05 §14.12）。和下载一样不进队列，
+// 拿着仓库锁读取；仓库正在运行别的操作时返回 ErrBusy。start 在第一个字节写出前调用，开始写出后出错返回 *DownloadInterrupted。
+func (s *Service) DumpFile(ctx context.Context, repoID, snapshotID, file string, start func(), w io.Writer) error {
+	if err := s.snapshotExists(ctx, repoID, snapshotID); err != nil {
+		return err
+	}
+	locks, err := s.LocksOf(ctx, repoID)
+	if err != nil {
+		return err
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, downloadLockWait)
+	release, ok := s.engine.Lock(lockCtx, locks...)
+	cancel()
+	if !ok {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return ErrBusy
+	}
+	defer release()
+	c, err := s.Open(ctx, repoID, nil)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	lw := &lazyWriter{w: w, start: start}
+	if err := c.Session.Repo.DumpFile(ctx, snapshotID, file, lw); err != nil {
+		if !lw.started {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return s.unreachable(c.Storage, err)
+		}
+		return &DownloadInterrupted{Err: err}
+	}
+	if !lw.started {
+		lw.start()
+	}
+	return nil
+}
+
+// Roots 返回源目录和恢复目录的根。
+func (s *Service) Roots() Roots { return s.roots }
 
 // DownloadInterrupted 表示已经开始写响应后下载中断了（客户端断开、仓库读取出错），不能再返回错误响应。
 type DownloadInterrupted struct{ Err error }

@@ -20,6 +20,10 @@ func (s *Server) GetOverview(ctx context.Context, _ GetOverviewRequestObject) (G
 		return nil, err
 	}
 	out.Plans.Total = len(plans)
+	scrubs, err := s.plans.LastScrubs(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range plans {
 		id, _ := uuid.Parse(p.ID)
 		if p.Enabled {
@@ -43,6 +47,18 @@ func (s *Server) GetOverview(ctx context.Context, _ GetOverviewRequestObject) (G
 				at = *last.FinishedAt
 			}
 			out.Alerts = append(out.Alerts, Alert{Kind: PlanFailed, Id: id, Name: p.Name, GroupId: &gid, Status: &st, At: &at})
+		}
+		// 最近一次源文件检查有发现或失败（docs/05 §14.5）。问题处理掉以后，下一次检查没有发现，提示就消失
+		if sc := scrubs[p.ID]; sc != nil && (sc.Record.Status == engine.StatusWarning || sc.Record.Status == engine.StatusFailed) {
+			rid, at, n := sc.Record.ID, sc.Record.QueuedAt, 0
+			if sc.Record.FinishedAt != nil {
+				at = *sc.Record.FinishedAt
+			}
+			if sc.Summary != nil {
+				n = sc.Summary.SuspectCount + sc.Summary.FileErrors
+			}
+			st := GroupStatus(sc.Record.Status)
+			out.Alerts = append(out.Alerts, Alert{Kind: ScrubFound, Id: id, Name: p.Name, RunId: &rid, Status: &st, At: &at, Count: &n})
 		}
 	}
 
