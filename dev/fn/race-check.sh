@@ -12,7 +12,7 @@ sg docker -c "docker run --rm -v '$W':/src -v '$CI/race-cache/mod':/go/pkg/mod -
   -v '$CI/race-cache/engines':/engines -w /src -e GOPROXY=https://goproxy.cn,direct -e GOFLAGS=-buildvcs=false golang:1.27-alpine sh -c '
 set -u
 # -race 要 cgo；Docker Hub 上的 golang:1.27 在 fn 上拉不下来，用本机已有的 alpine 版装上 gcc
-sed -i s/dl-cdn.alpinelinux.org/mirrors.aliyun.com/ /etc/apk/repositories
+sed -i -E \"s,https?://[a-z-]*cdn.alpinelinux.org(/alpine)?,https://mirrors.aliyun.com/alpine,\" /etc/apk/repositories
 apk add -q bash gcc musl-dev curl >/dev/null || exit 1
 export CGO_ENABLED=1
 ENGINES_DIR=/engines bash dev/get-engines.sh > /tmp/engines.log 2>&1 || { tail -5 /tmp/engines.log; exit 1; }

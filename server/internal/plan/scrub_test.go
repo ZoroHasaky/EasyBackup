@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -168,15 +169,19 @@ func TestScrub(t *testing.T) {
 		t.Fatalf("snapshot cache has %d snapshots", len(list))
 	}
 
-	// 之后的普通备份以正常快照为基准：a、b 不重新读取（沿用好的内容），c 是修改过的
-	b := summaryOf(t, backup())
-	if b.Backup.FilesChanged != 1 || b.Backup.FilesUnmodified != 3 {
-		t.Fatalf("backup after scrub: %+v", b.Backup)
-	}
-	// 第二次备份后基准变成新快照，a、b 在里面仍然是好的内容，再检查还会报告
-	r, s = scrub()
-	if s.SuspectCount != 2 || s.BaselineID == baseline {
-		t.Fatalf("second scrub: %+v", s)
+	// 之后的普通备份以正常快照为基准：a、b 不重新读取（沿用好的内容），c 是修改过的。
+	// 只在 Windows 上测：Linux 上模拟损坏要写文件，会改 ctime，restic 看到 ctime 变了会重新读、存下坏的内容；
+	// 真实的位衰减不改 ctime（docs/05 §14.11）
+	if runtime.GOOS == "windows" {
+		b := summaryOf(t, backup())
+		if b.Backup.FilesChanged != 1 || b.Backup.FilesUnmodified != 3 {
+			t.Fatalf("backup after scrub: %+v", b.Backup)
+		}
+		// 第二次备份后基准变成新快照，a、b 在里面仍然是好的内容，再检查还会报告
+		r, s = scrub()
+		if s.SuspectCount != 2 || s.BaselineID == baseline {
+			t.Fatalf("second scrub: %+v", s)
+		}
 	}
 
 	// 只恢复疑似损坏的文件：恢复出来的是好的内容，别的文件不恢复
